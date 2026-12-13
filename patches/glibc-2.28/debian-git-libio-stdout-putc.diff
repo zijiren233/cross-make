@@ -1,0 +1,128 @@
+2019-01-31  Paul Pluzhnikov  <ppluzhnikov@google.com>
+
+	[BZ #24051]
+	* libio/ioputs.c (_IO_puts): Use stdout instead of _IO_stdout.
+	* libio/fileops.c (_IO_new_file_underflow): Likewise
+	* libio/wfileops.c (_IO_wfile_underflow): Likewise
+	* libio/putchar.c (putchar): Likewise.
+	* libio/putchar_u.c (putchar_unlocked): Likewise.
+	* libio/putwchar.c (putchar): Likewise.
+	* libio/putwchar_u.c (putwchar_unlocked): Likewise.
+	* libio/tst-bz24051.c: New test.
+	* libio/Makefile (tests): Add tst-bz24051
+
+--- a/libio/fileops.c
++++ b/libio/fileops.c
+@@ -501,13 +501,13 @@
+ 	 traditional Unix systems did this for stdout.  stderr better
+ 	 not be line buffered.  So we do just that here
+ 	 explicitly.  --drepper */
+-      _IO_acquire_lock (_IO_stdout);
++      _IO_acquire_lock (stdout);
+ 
+-      if ((_IO_stdout->_flags & (_IO_LINKED | _IO_NO_WRITES | _IO_LINE_BUF))
++      if ((stdout->_flags & (_IO_LINKED | _IO_NO_WRITES | _IO_LINE_BUF))
+ 	  == (_IO_LINKED | _IO_LINE_BUF))
+-	_IO_OVERFLOW (_IO_stdout, EOF);
++	_IO_OVERFLOW (stdout, EOF);
+ 
+-      _IO_release_lock (_IO_stdout);
++      _IO_release_lock (stdout);
+     }
+ 
+   _IO_switch_to_get_mode (fp);
+--- a/libio/ioputs.c
++++ b/libio/ioputs.c
+@@ -33,15 +33,15 @@
+ {
+   int result = EOF;
+   size_t len = strlen (str);
+-  _IO_acquire_lock (_IO_stdout);
++  _IO_acquire_lock (stdout);
+ 
+-  if ((_IO_vtable_offset (_IO_stdout) != 0
+-       || _IO_fwide (_IO_stdout, -1) == -1)
+-      && _IO_sputn (_IO_stdout, str, len) == len
+-      && _IO_putc_unlocked ('\n', _IO_stdout) != EOF)
++  if ((_IO_vtable_offset (stdout) != 0
++       || _IO_fwide (stdout, -1) == -1)
++      && _IO_sputn (stdout, str, len) == len
++      && _IO_putc_unlocked ('\n', stdout) != EOF)
+     result = MIN (INT_MAX, len + 1);
+ 
+-  _IO_release_lock (_IO_stdout);
++  _IO_release_lock (stdout);
+   return result;
+ }
+ 
+--- a/libio/putchar.c
++++ b/libio/putchar.c
+@@ -24,9 +24,9 @@
+ putchar (int c)
+ {
+   int result;
+-  _IO_acquire_lock (_IO_stdout);
+-  result = _IO_putc_unlocked (c, _IO_stdout);
+-  _IO_release_lock (_IO_stdout);
++  _IO_acquire_lock (stdout);
++  result = _IO_putc_unlocked (c, stdout);
++  _IO_release_lock (stdout);
+   return result;
+ }
+ 
+--- a/libio/putchar_u.c
++++ b/libio/putchar_u.c
+@@ -23,6 +23,6 @@
+ int
+ putchar_unlocked (int c)
+ {
+-  CHECK_FILE (_IO_stdout, EOF);
+-  return _IO_putc_unlocked (c, _IO_stdout);
++  CHECK_FILE (stdout, EOF);
++  return _IO_putc_unlocked (c, stdout);
+ }
+--- a/libio/putwchar.c
++++ b/libio/putwchar.c
+@@ -22,8 +22,8 @@
+ putwchar (wchar_t wc)
+ {
+   wint_t result;
+-  _IO_acquire_lock (_IO_stdout);
+-  result = _IO_putwc_unlocked (wc, _IO_stdout);
+-  _IO_release_lock (_IO_stdout);
++  _IO_acquire_lock (stdout);
++  result = _IO_putwc_unlocked (wc, stdout);
++  _IO_release_lock (stdout);
+   return result;
+ }
+--- a/libio/putwchar_u.c
++++ b/libio/putwchar_u.c
+@@ -21,6 +21,6 @@
+ wint_t
+ putwchar_unlocked (wchar_t wc)
+ {
+-  CHECK_FILE (_IO_stdout, WEOF);
+-  return _IO_putwc_unlocked (wc, _IO_stdout);
++  CHECK_FILE (stdout, WEOF);
++  return _IO_putwc_unlocked (wc, stdout);
+ }
+--- a/libio/wfileops.c
++++ b/libio/wfileops.c
+@@ -208,13 +208,13 @@
+ 	 traditional Unix systems did this for stdout.  stderr better
+ 	 not be line buffered.  So we do just that here
+ 	 explicitly.  --drepper */
+-      _IO_acquire_lock (_IO_stdout);
++      _IO_acquire_lock (stdout);
+ 
+-      if ((_IO_stdout->_flags & (_IO_LINKED | _IO_NO_WRITES | _IO_LINE_BUF))
++      if ((stdout->_flags & (_IO_LINKED | _IO_NO_WRITES | _IO_LINE_BUF))
+ 	  == (_IO_LINKED | _IO_LINE_BUF))
+-	_IO_OVERFLOW (_IO_stdout, EOF);
++	_IO_OVERFLOW (stdout, EOF);
+ 
+-      _IO_release_lock (_IO_stdout);
++      _IO_release_lock (stdout);
+     }
+ 
+   _IO_switch_to_get_mode (fp);

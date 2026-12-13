@@ -19,7 +19,7 @@ diff --git a/gcc/config/host-darwin.c b/gcc/config/host-darwin.c
 index 49d3af77a9237..b9cf347f1e847 100644
 --- a/gcc/config/host-darwin.c
 +++ b/gcc/config/host-darwin.c
-@@ -24,7 +24,10 @@
+@@ -24,6 +24,9 @@
  #include "config/host-darwin.h"
 
  /* Yes, this is really supposed to work.  */

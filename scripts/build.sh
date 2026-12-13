@@ -139,6 +139,10 @@ function Init() {
     TMP_BIN_DIR="$(mktemp -d)"
     PATH="$TMP_BIN_DIR:$PATH"
 
+    # clang and Homebrew GCC default the deployment target to the macOS release
+    # of the build host, which keeps the host tools from loading on older systems
+    export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-11.0}"
+
     # Create symlink for gmake/gnumake to ensure glibc configure finds the right version
     if [ -x "$(command -v gmake)" ]; then
       GMAKE_PATH="$(command -v gmake)"
@@ -1090,48 +1094,84 @@ function BuildClang() {
   fi
 
   if [ -n "$CANADIAN_HOST" ]; then
-    # windows-hosted distribution: cross-compiled clang.exe + the shared
-    # sysroots; runtime behavior is exercised on windows runners in CI
+    # windows-hosted distribution: cross-compiled clang/bin .exe set, the
+    # shared sysroots/cfgs/runtimes and bin/ launcher aliases; runtime
+    # behavior is exercised on windows runners in CI
     local WIN_ARCH="${CANADIAN_HOST%%-*}"
     local WIN_DIST="${DIST_NAME}-win-${WIN_ARCH}"
     for f in \
       "${WIN_DIST}/clang/bin/clang.exe" \
       "${WIN_DIST}/clang/bin/clang-cl.exe" \
       "${WIN_DIST}/clang/bin/lld-link.exe" \
-      "${WIN_DIST}/bin/${CANADIAN_HOST}-clang.exe" \
-      "${WIN_DIST}/bin/x86_64-linux-musl-clang.exe" \
-      "${WIN_DIST}/bin/ld.lld.exe" \
-      "${WIN_DIST}/bin/x86_64-unknown-linux-musl-clang.cfg" \
-      "${WIN_DIST}/bin/x86_64-linux-musl-windres.exe" \
-      "${WIN_DIST}/bin/${CANADIAN_HOST}-windres.exe" \
+      "${WIN_DIST}/clang/bin/ld.lld.exe" \
       "${WIN_DIST}/clang/bin/llvm-windres.exe" \
+      "${WIN_DIST}/bin/${CANADIAN_HOST}-clang.exe" \
+      "${WIN_DIST}/bin/${CANADIAN_HOST}-gcc.exe" \
+      "${WIN_DIST}/bin/${CANADIAN_HOST}-clang++.exe" \
+      "${WIN_DIST}/bin/${CANADIAN_HOST}-g++.exe" \
+      "${WIN_DIST}/bin/${CANADIAN_HOST}-cpp.exe" \
+      "${WIN_DIST}/bin/${CANADIAN_HOST}-cc.exe" \
+      "${WIN_DIST}/bin/${CANADIAN_HOST}-c++.exe" \
+      "${WIN_DIST}/bin/${CANADIAN_HOST}-windres.exe" \
+      "${WIN_DIST}/bin/${CANADIAN_HOST}-dlltool.exe" \
+      "${WIN_DIST}/bin/${CANADIAN_HOST}-ld.exe" \
+      "${WIN_DIST}/bin/${CANADIAN_HOST}-ar.exe" \
+      "${WIN_DIST}/bin/x86_64-linux-musl-clang.exe" \
+      "${WIN_DIST}/bin/x86_64-linux-musl-ar.exe" \
+      "${WIN_DIST}/bin/ld.lld.exe" \
+      "${WIN_DIST}/bin/lld-link.exe" \
+      "${WIN_DIST}/bin/llvm-ar.exe" \
+      "${WIN_DIST}/bin/llvm-ranlib.exe" \
       "${WIN_DIST}/clang/bin/x86_64-unknown-linux-musl-clang.cfg" \
-      "${WIN_DIST}/include/x86_64-unknown-linux-musl/c++/v1/__config_site" \
-      "${WIN_DIST}/lib/x86_64-w64-windows-gnu/libunwind.a" \
-      "${WIN_DIST}/lib/x86_64-unknown-linux-musl/libc++.a" \
-      "${WIN_DIST}/lib/clang/${LLVM_VER%%.*}/lib/x86_64-unknown-linux-musl/libclang_rt.builtins.a" \
+      "${WIN_DIST}/clang/include/x86_64-unknown-linux-musl/c++/v1/__config_site" \
+      "${WIN_DIST}/clang/lib/x86_64-w64-windows-gnu/libunwind.a" \
+      "${WIN_DIST}/clang/lib/x86_64-unknown-linux-musl/libc++.a" \
       "${WIN_DIST}/clang/lib/clang/${LLVM_VER%%.*}/lib/x86_64-unknown-linux-musl/libclang_rt.builtins.a"; do
       if [ ! -e "$f" ]; then
         echo "windows-hosted clang: missing $f"
         return 1
       fi
     done
-    # every regenerated wrapper cfg must resolve its sysroot inside the dist
-    # and pin the hermetic linker/rtlib set (no host gcc fallback on Windows)
-    for cfg in "${WIN_DIST}/bin/"*.cfg; do
-      grep -q -- '--sysroot=<CFGDIR>/../' "$cfg" || {
+    # every cfg is the unix original next to the real driver: its sysroot
+    # resolves inside the dist and musl targets pin the hermetic linker/rtlib
+    # set (no host gcc fallback on Windows)
+    for cfg in "${WIN_DIST}/clang/bin/"*.cfg; do
+      grep -Fq -- '--sysroot=<CFGDIR>/../../' "$cfg" || {
         echo "windows-hosted clang: bad sysroot in $cfg"
         return 1
       }
-      if grep -q -- '<CFGDIR>/\.\./\.\./' "$cfg"; then
-        echo "windows-hosted clang: cfg path not rewritten for bin/ in $cfg"
+      grep -qw -- '-rtlib=compiler-rt' "$cfg" || {
+        echo "windows-hosted clang: missing -rtlib=compiler-rt in $cfg"
         return 1
-      fi
-      grep -q -- '-fuse-ld=lld' "$cfg" || {
+      }
+      grep -qw -- '-fuse-ld=lld' "$cfg" || {
         echo "windows-hosted clang: missing -fuse-ld=lld in $cfg"
         return 1
       }
     done
+    # bin/ holds launchers only: the real tools stay in clang/bin, so any
+    # oversized file means an alias went back to being a full copy
+    if find "${WIN_DIST}/bin" -type f -size +64k | grep -q .; then
+      echo "windows-hosted clang: oversized file in bin/, expected launchers only"
+      find "${WIN_DIST}/bin" -type f -size +64k
+      return 1
+    fi
+    file "${WIN_DIST}/bin/x86_64-linux-musl-clang.exe" | grep -q "PE.*Windows" || {
+      echo "windows-hosted clang: bin alias is not a PE executable"
+      return 1
+    }
+    # the launchers hand over to clang/bin, so the cfg set is not duplicated
+    # and no resource or header mirror sits next to bin/
+    for stray in "${WIN_DIST}/lib" "${WIN_DIST}/include"; do
+      if [ -e "$stray" ]; then
+        echo "windows-hosted clang: unexpected mirror $stray, the launchers use clang/"
+        return 1
+      fi
+    done
+    if ls "${WIN_DIST}/bin/"*.cfg >/dev/null 2>&1; then
+      echo "windows-hosted clang: cfg files in bin/, the launchers use clang/bin"
+      return 1
+    fi
     # the mingw runtimes are static-only: an import library here would make
     # every default-linked user binary depend on DLLs we do not ship
     if find "${WIN_DIST}" \( -name 'libc++.dll.a' -o -name 'libc++abi.dll.a' -o -name 'libunwind.dll.a' \) | grep -q .; then
@@ -1146,7 +1186,15 @@ function BuildClang() {
     echo "windows-hosted clang layout OK (${WIN_DIST})"
     if [ "$ENABLE_ARCHIVE" ]; then
       find "${WIN_DIST}" -type l -lname '.' -delete
-      (cd "${WIN_DIST}" && zip -rq "${WIN_DIST}.zip" .)
+      # Write a fresh archive so obsolete entries cannot survive a rebuild.
+      archive_dir=$(mktemp -d "${WIN_DIST}.zip.XXXXXX") || return 1
+      archive_dir=$(cd "$archive_dir" && pwd) || return 1
+      archive_path="${WIN_DIST}.zip"
+      (
+        trap 'rm -rf "$archive_dir"' EXIT
+        cd "${WIN_DIST}" || exit 1
+        zip -rq "$archive_dir/toolchain.zip" . && mv -f "$archive_dir/toolchain.zip" "$archive_path"
+      ) || return 1
       echo "package ${WIN_DIST} to ${WIN_DIST}.zip success"
     fi
   fi

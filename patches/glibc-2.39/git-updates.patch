@@ -82,10 +82,10 @@ index 7052b46df8..f3f8153697 100644
  # $2 is optional test identifier.
  # Fail if there are unexpected failures in the test results.
 diff --git a/NEWS b/NEWS
-index 1b89f9c010..d330ea11bd 100644
+index 1b89f9c010..9fc7500f0b 100644
 --- a/NEWS
 +++ b/NEWS
-@@ -5,6 +5,117 @@ See the end for copying conditions.
+@@ -5,6 +5,132 @@ See the end for copying conditions.
  Please send GNU C library bug reports via <https://sourceware.org/bugzilla/>
  using `glibc' in the "product" field.
  
@@ -125,6 +125,13 @@ index 1b89f9c010..d330ea11bd 100644
 +  GLIBC-SA-2026-0003
 +    wordexp with WRDE_REUSE and WRDE_APPEND may return uninitialized
 +    memory (CVE-2025-15281)
++
++  GLIBC-SA-2026-0027
++    scanf %s and %[ one-byte buffer overflow in wide character
++    conversion (CVE-2026-115819)
++
++  GLIBC-SA-2026-0030
++    ISO-2022-CN-EXT decoder may read past input (CVE-2026-121758)
 +
 +The following bugs are resolved with this release:
 +
@@ -199,6 +206,14 @@ index 1b89f9c010..d330ea11bd 100644
 +  [33601] aarch64: Do not link conform tests with -Wl,-z,force-bti
 +  [33814] glob: wordexp with WRDE_REUSE and WRDE_APPEND may return
 +    uninitialized memory
++  [34752] libc: <sys/pidfd.h> not protected for C++
++  [34774] locale: ISO-2022-CN-EXT iconv decoder: SO byte without a
++    designation advances the input pointer out of bounds
++    (CVE-2026-121758)
++  [34922] math: AArch64: SVE tanf returns incorrect results when another
++    lane requires scalar fallback
++  [34989] stdio: Wide scanf %s and %[ write an extra null byte past the
++    destination (CVE-2026-115819)
 +
  Version 2.39
  
@@ -6163,10 +6178,34 @@ index 4c37f30e98..fd255a46fa 100644
      if (__builtin_expect (ch, 0) == SO)					      \
        {									      \
 diff --git a/iconvdata/iso-2022-cn-ext.c b/iconvdata/iso-2022-cn-ext.c
-index b34c8a36f4..cce29b1969 100644
+index b34c8a36f4..a8fe55222f 100644
 --- a/iconvdata/iso-2022-cn-ext.c
 +++ b/iconvdata/iso-2022-cn-ext.c
-@@ -574,6 +574,12 @@ DIAG_IGNORE_Os_NEEDS_COMMENT (5, "-Wmaybe-uninitialized");
+@@ -248,12 +248,9 @@ enum
+       }									      \
+     else if (ch == SO)							      \
+       {									      \
+-	/* Switch to use GB2312, GB12345, CNS 11643 plane 1, or ISO-IR-165,   \
+-	   depending on which S0 designation came last.  The only problem     \
+-	   is what to do with faulty input files where no designator came.    \
+-	   XXX For now I'll default to use GB2312.  If this is not the	      \
+-	   best behavior (e.g., we should flag an error) let me know.  */     \
+-	++inptr;							      \
++	/* Switch to the character set designated last for SO.  A faulty      \
++	   input file may contain an SO byte without a prior SO               \
++	   designation; treat such a lone SO as an illegal sequence.  */      \
+ 	if ((ann & SO_ann) != 0)					      \
+ 	  switch (ann & SO_ann)						      \
+ 	    {								      \
+@@ -276,6 +273,7 @@ enum
+ 	  {								      \
+ 	    STANDARD_FROM_LOOP_ERR_HANDLER (1);				      \
+ 	  }								      \
++	++inptr;							      \
+ 	continue;							      \
+       }									      \
+     else if (ch == SI)							      \
+@@ -574,6 +572,12 @@ DIAG_IGNORE_Os_NEEDS_COMMENT (5, "-Wmaybe-uninitialized");
  	      {								      \
  		const char *escseq;					      \
  									      \
@@ -6179,7 +6218,7 @@ index b34c8a36f4..cce29b1969 100644
  		assert (used == CNS11643_2_set); /* XXX */		      \
  		escseq = "*H";						      \
  		*outptr++ = ESC;					      \
-@@ -587,6 +593,12 @@ DIAG_IGNORE_Os_NEEDS_COMMENT (5, "-Wmaybe-uninitialized");
+@@ -587,6 +591,12 @@ DIAG_IGNORE_Os_NEEDS_COMMENT (5, "-Wmaybe-uninitialized");
  	      {								      \
  		const char *escseq;					      \
  									      \
@@ -6353,10 +6392,10 @@ index 0000000000..c9693e0efe
 +#include <support/test-driver.c>
 diff --git a/iconvdata/tst-iconv-iso-2022-cn-ext.c b/iconvdata/tst-iconv-iso-2022-cn-ext.c
 new file mode 100644
-index 0000000000..96a8765fd5
+index 0000000000..ff5f22c7ee
 --- /dev/null
 +++ b/iconvdata/tst-iconv-iso-2022-cn-ext.c
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,308 @@
 +/* Verify ISO-2022-CN-EXT does not write out of the bounds.
 +   Copyright (C) 2024 Free Software Foundation, Inc.
 +   This file is part of the GNU C Library.
@@ -6384,6 +6423,7 @@ index 0000000000..96a8765fd5
 +
 +#include <support/xunistd.h>
 +#include <support/check.h>
++#include <support/next_to_fault.h>
 +#include <support/support.h>
 +
 +/* The test sets up a two memory page buffer with the second page marked
@@ -6395,6 +6435,177 @@ index 0000000000..96a8765fd5
 +   all three of the cases in ISO-2022-CN-EXT where the converter must switch
 +   character sets and may run out of buffer space while doing the
 +   operation.  */
++
++/* FROM-direction regression tests for bug 34774: a lone SO (0x0e)
++   without any announced SO designation.  The error paths must leave
++   the input pointer on the offending SO byte, and //IGNORE must skip
++   it exactly once.  */
++
++static void
++test_lone_so_plain (void)
++{
++  iconv_t cd = iconv_open ("UTF-8", "ISO-2022-CN-EXT");
++  TEST_VERIFY_EXIT (cd != (iconv_t) -1);
++  char in[] = { 0x0e };
++  char out[8];
++  char *ip = in, *op = out;
++  size_t il = sizeof in, ol = sizeof out;
++  errno = 0;
++  TEST_COMPARE (iconv (cd, &ip, &il, &op, &ol), (size_t) -1);
++  TEST_COMPARE (errno, EILSEQ);
++  TEST_VERIFY (ip == in);
++  TEST_COMPARE (il, (size_t) 1);
++  TEST_COMPARE (iconv_close (cd), 0);
++}
++
++static void
++test_so_after_ascii (void)
++{
++  iconv_t cd = iconv_open ("UTF-8", "ISO-2022-CN-EXT");
++  TEST_VERIFY_EXIT (cd != (iconv_t) -1);
++  char in[] = { 'A', 0x0e, 'B' };
++  char out[8];
++  char *ip = in, *op = out;
++  size_t il = sizeof in, ol = sizeof out;
++  errno = 0;
++  TEST_COMPARE (iconv (cd, &ip, &il, &op, &ol), (size_t) -1);
++  TEST_COMPARE (errno, EILSEQ);
++  TEST_VERIFY (ip == in + 1);
++  TEST_COMPARE (il, (size_t) 2);
++  TEST_VERIFY (op == out + 1);
++  TEST_COMPARE_BLOB (out, op - out, "A", 1);
++  TEST_COMPARE (iconv_close (cd), 0);
++}
++
++static void
++test_lone_so_ignore (void)
++{
++  iconv_t cd = iconv_open ("UTF-8//IGNORE", "ISO-2022-CN-EXT");
++  TEST_VERIFY_EXIT (cd != (iconv_t) -1);
++  char in[] = { 0x0e, 'A', 'B' };
++  char out[8];
++  char *ip = in, *op = out;
++  size_t il = sizeof in, ol = sizeof out;
++  errno = 0;
++  /* With //IGNORE the offending SO must be skipped exactly once and the
++     following ASCII must be converted.  Note that glibc still reports
++     EILSEQ here: the ignore arm of STANDARD_FROM_LOOP_ERR_HANDLER does
++     not reset result, which stays __GCONV_ILLEGAL_INPUT, and the
++     iconv() wrapper maps that status to -1 plus EILSEQ
++     unconditionally (iconv/iconv.c).  */
++  TEST_COMPARE (iconv (cd, &ip, &il, &op, &ol), (size_t) -1);
++  TEST_COMPARE (errno, EILSEQ);
++  TEST_VERIFY (ip == in + 3);
++  TEST_COMPARE (il, (size_t) 0);
++  TEST_COMPARE_BLOB (out, op - out, "AB", 2);
++  TEST_COMPARE (iconv_close (cd), 0);
++}
++
++static void
++test_caller_skip_no_underflow (void)
++{
++  /* A caller that skips the offending byte on EILSEQ and calls
++     iconv() again.  With the fix, the first call reports the SO as
++     unconsumed input, so the skip drops the SO itself and the rest of
++     the input still converts.  */
++  iconv_t cd = iconv_open ("UTF-8", "ISO-2022-CN-EXT");
++  TEST_VERIFY_EXIT (cd != (iconv_t) -1);
++  char in[] = { 0x0e, 'A' };
++  char out[8];
++  char *ip = in, *op = out;
++  size_t il = sizeof in, ol = sizeof out;
++  errno = 0;
++  TEST_COMPARE (iconv (cd, &ip, &il, &op, &ol), (size_t) -1);
++  TEST_COMPARE (errno, EILSEQ);
++  /* The SO is the offending byte and must still be unconsumed; do not
++     run the caller-side skip unless this precondition holds, or the
++     test itself would advance past the end of the input.  */
++  TEST_VERIFY_EXIT (ip == in);
++  TEST_VERIFY_EXIT (il == 2);
++  ++ip;
++  --il;
++  op = out;
++  ol = sizeof out;
++  errno = 0;
++  TEST_COMPARE (iconv (cd, &ip, &il, &op, &ol), (size_t) 0);
++  TEST_COMPARE (il, (size_t) 0);
++  TEST_COMPARE ((size_t) (op - out), (size_t) 1);
++  TEST_COMPARE_BLOB (out, op - out, "A", 1);
++  TEST_COMPARE (iconv_close (cd), 0);
++}
++
++static void
++test_lone_so_tail_caller_skip (void)
++{
++  /* A lone SO at the end of the input.  Before the fix the first call
++     consumed the SO and left the remaining length at 0, so a caller
++     skipping the offending byte decremented that length to
++     (size_t) -1.  */
++  iconv_t cd = iconv_open ("UTF-8", "ISO-2022-CN-EXT");
++  TEST_VERIFY_EXIT (cd != (iconv_t) -1);
++  char in[] = { 'A', 0x0e };
++  char out[8];
++  char *ip = in, *op = out;
++  size_t il = sizeof in, ol = sizeof out;
++  errno = 0;
++  TEST_COMPARE (iconv (cd, &ip, &il, &op, &ol), (size_t) -1);
++  TEST_COMPARE (errno, EILSEQ);
++  TEST_VERIFY_EXIT (ip == in + 1);
++  TEST_VERIFY_EXIT (il == 1);
++  ++ip;
++  --il;
++  op = out;
++  ol = sizeof out;
++  errno = 0;
++  TEST_COMPARE (iconv (cd, &ip, &il, &op, &ol), (size_t) 0);
++  TEST_COMPARE (il, (size_t) 0);
++  TEST_COMPARE (iconv_close (cd), 0);
++}
++
++static void
++test_designated_so (void)
++{
++  /* Positive case: with an announced designation the SO switches to
++     the designated set, consumes exactly one byte, and the following
++     7-bit GB2312 pair converts.  ESC $ ) A designates GB2312;
++     0x52 0x3b is the 7-bit form of the GB2312 code for U+4E00.  */
++  iconv_t cd = iconv_open ("UTF-8", "ISO-2022-CN-EXT");
++  TEST_VERIFY_EXIT (cd != (iconv_t) -1);
++  char in[] = { 0x1b, '$', ')', 'A', 0x0e, 0x52, 0x3b, 0x0f, 'Z' };
++  char out[16];
++  char *ip = in, *op = out;
++  size_t il = sizeof in, ol = sizeof out;
++  errno = 0;
++  TEST_COMPARE (iconv (cd, &ip, &il, &op, &ol), (size_t) 0);
++  TEST_COMPARE (il, (size_t) 0);
++  TEST_COMPARE ((size_t) (op - out), (size_t) 4);
++  TEST_COMPARE_BLOB (out, 4, "\xe4\xb8\x80Z", 4);
++  TEST_COMPARE (iconv_close (cd), 0);
++}
++
++static void
++test_trailing_so_ignore (void)
++{
++  /* The shape from bug 34774: a lone SO as the last input byte with
++     //IGNORE.  Place the input right before an inaccessible page so
++     that a read past the end faults.  */
++  struct support_next_to_fault ntf = support_next_to_fault_allocate (2);
++  ntf.buffer[0] = 'A';
++  ntf.buffer[1] = 0x0e;
++  iconv_t cd = iconv_open ("UTF-8//IGNORE", "ISO-2022-CN-EXT");
++  TEST_VERIFY_EXIT (cd != (iconv_t) -1);
++  char out[8];
++  char *ip = ntf.buffer, *op = out;
++  size_t il = 2, ol = sizeof out;
++  errno = 0;
++  TEST_COMPARE (iconv (cd, &ip, &il, &op, &ol), (size_t) -1);
++  TEST_COMPARE (errno, EILSEQ);
++  TEST_VERIFY (ip == ntf.buffer + 2);
++  TEST_COMPARE (il, (size_t) 0);
++  TEST_COMPARE_BLOB (out, op - out, "A", 1);
++  TEST_COMPARE (iconv_close (cd), 0);
++  support_next_to_fault_free (&ntf);
++}
 +
 +static int
 +do_test (void)
@@ -6480,6 +6691,14 @@ index 0000000000..96a8765fd5
 +  TEST_VERIFY_EXIT (iconv_close (cd) != -1);
 +
 +  xmunmap (ntf, ntfsize);
++
++  test_trailing_so_ignore ();
++  test_lone_so_plain ();
++  test_so_after_ascii ();
++  test_lone_so_ignore ();
++  test_caller_skip_no_underflow ();
++  test_lone_so_tail_caller_skip ();
++  test_designated_so ();
 +
 +  return 0;
 +}
@@ -13388,7 +13607,7 @@ index 0000000000..a305e5e494
 +
 +#include <support/test-driver.c>
 diff --git a/stdio-common/Makefile b/stdio-common/Makefile
-index e312565f3b..c822434293 100644
+index e312565f3b..1546aff46c 100644
 --- a/stdio-common/Makefile
 +++ b/stdio-common/Makefile
 @@ -206,6 +206,7 @@ tests := \
@@ -13423,7 +13642,15 @@ index e312565f3b..c822434293 100644
    tst-unlockedio \
    tst-vfprintf-mbs-prec \
    tst-vfprintf-user-type \
-@@ -300,6 +304,7 @@ tests-special += \
+@@ -263,6 +267,7 @@ tests := \
+   tst-vfprintf-width-prec \
+   tst-vfprintf-width-prec-alloc \
+   tst-wc-printf \
++  tst-wscanf-nul \
+   tstdiomisc \
+   tstgetln \
+   tstscanf \
+@@ -300,6 +305,7 @@ tests-special += \
    $(objpfx)tst-printfsz-islongdouble.out \
    $(objpfx)tst-setvbuf1-cmp.out \
    $(objpfx)tst-unbputc.out \
@@ -13431,7 +13658,7 @@ index e312565f3b..c822434293 100644
    $(objpfx)tst-vfprintf-width-prec-mem.out \
    # tests-special
  
-@@ -313,6 +318,9 @@ generated += \
+@@ -313,6 +319,9 @@ generated += \
    tst-printf-fp-free.mtrace \
    tst-printf-fp-leak-mem.out \
    tst-printf-fp-leak.mtrace \
@@ -13441,7 +13668,15 @@ index e312565f3b..c822434293 100644
    tst-vfprintf-width-prec-mem.out \
    tst-vfprintf-width-prec.mtrace \
    # generated
-@@ -402,6 +410,12 @@ tst-printf-fp-free-ENV = \
+@@ -386,6 +395,7 @@ $(objpfx)tst-vfprintf-mbs-prec.out: $(gen-locales)
+ $(objpfx)tst-vfprintf-width-i18n.out: $(gen-locales)
+ $(objpfx)tst-grouping3.out: $(gen-locales)
+ $(objpfx)tst-scanf-to_inpunct.out: $(gen-locales)
++$(objpfx)tst-wscanf-nul.out: $(gen-locales)
+ endif
+ 
+ tst-printf-bz18872-ENV = MALLOC_TRACE=$(objpfx)tst-printf-bz18872.mtrace \
+@@ -402,6 +412,12 @@ tst-printf-fp-free-ENV = \
  tst-printf-fp-leak-ENV = \
    MALLOC_TRACE=$(objpfx)tst-printf-fp-leak.mtrace \
    LD_PRELOAD=$(common-objpfx)/malloc/libc_malloc_debug.so
@@ -14144,6 +14379,267 @@ index 1344b2b591..388b202493 100644
  }
 +
 +#include <support/test-driver.c>
+diff --git a/stdio-common/tst-wscanf-nul.c b/stdio-common/tst-wscanf-nul.c
+new file mode 100644
+index 0000000000..bda1bcd7ed
+--- /dev/null
++++ b/stdio-common/tst-wscanf-nul.c
+@@ -0,0 +1,169 @@
++/* Test that wide scanf %s and %[ store a single null terminator.
++   Copyright (C) 2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <array_length.h>
++#include <limits.h>
++#include <locale.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <wchar.h>
++#include <support/check.h>
++#include <support/next_to_fault.h>
++#include <support/support.h>
++#include <support/test-driver.h>
++#include <support/xstdio.h>
++
++struct test
++{
++  const wchar_t *input;
++  const wchar_t *format;
++  /* The same conversion with the 'm' modifier.  */
++  const wchar_t *mformat;
++  /* Multibyte result, without the terminating null byte.  */
++  const char *expected;
++};
++
++static const struct test tests_c[] =
++  {
++    { L"abcd", L"%4s", L"%4ms", "abcd" },
++    { L"abcdef", L"%4s", L"%4ms", "abcd" },
++    { L"ab", L"%4s", L"%4ms", "ab" },
++    { L"abcd", L"%s", L"%ms", "abcd" },
++    { L"a", L"%1s", L"%1ms", "a" },
++    { L"abcd", L"%4[a-z]", L"%4m[a-z]", "abcd" },
++    { L"abcdef", L"%4[a-z]", L"%4m[a-z]", "abcd" },
++    { L"abcd", L"%[^x]", L"%m[^x]", "abcd" },
++  };
++
++static const struct test tests_utf8[] =
++  {
++    { L"\u00e4\u00f6\u00fc", L"%3s", L"%3ms", "\xc3\xa4\xc3\xb6\xc3\xbc" },
++    { L"\u00e4\u00f6\u00fcx", L"%3s", L"%3ms", "\xc3\xa4\xc3\xb6\xc3\xbc" },
++    { L"\u00e4\u00f6\u00fc", L"%s", L"%ms", "\xc3\xa4\xc3\xb6\xc3\xbc" },
++    { L"\u00e4\u00f6\u00fc", L"%3[^x]", L"%3m[^x]",
++      "\xc3\xa4\xc3\xb6\xc3\xbc" },
++    { L"\u00e4\u00f6\u00fcx", L"%[^x]", L"%m[^x]",
++      "\xc3\xa4\xc3\xb6\xc3\xbc" },
++  };
++
++/* Store the conversion into a buffer of exactly the size required for
++   the expected result and its terminator, followed by an inaccessible
++   page, so a write past the terminator faults.  */
++static void
++check_buffer (const struct test *t, FILE *fp)
++{
++  size_t size = strlen (t->expected) + 1;
++  struct support_next_to_fault ntf = support_next_to_fault_allocate (size);
++  memset (ntf.buffer, 0xff, size);
++
++  int r = fp == NULL
++	  ? swscanf (t->input, t->format, ntf.buffer)
++	  : fwscanf (fp, t->format, ntf.buffer);
++  TEST_COMPARE (r, 1);
++  TEST_COMPARE_BLOB (ntf.buffer, size, t->expected, size);
++
++  support_next_to_fault_free (&ntf);
++}
++
++/* Same as check_buffer, but with the 'm' modifier allocating the
++   result.  */
++static void
++check_malloc (const struct test *t, FILE *fp)
++{
++  char *p = NULL;
++  int r = fp == NULL
++	  ? swscanf (t->input, t->mformat, &p)
++	  : fwscanf (fp, t->mformat, &p);
++  TEST_COMPARE (r, 1);
++  TEST_COMPARE_STRING (p, t->expected);
++  free (p);
++}
++
++static void
++check_test (const struct test *t)
++{
++  if (test_verbose > 0)
++    printf ("info: input \"%ls\" format \"%ls\"\n", t->input, t->format);
++
++  check_buffer (t, NULL);
++  check_malloc (t, NULL);
++
++  /* fmemopen streams can not be wide oriented, so use a temporary
++     file instead.  */
++  FILE *fp = tmpfile ();
++  TEST_VERIFY_EXIT (fp != NULL);
++  TEST_VERIFY_EXIT (fputws (t->input, fp) >= 0);
++  rewind (fp);
++  check_buffer (t, fp);
++  rewind (fp);
++  check_malloc (t, fp);
++  xfclose (fp);
++}
++
++/* Exercise the 'm' modifier buffer growth for a range of input
++   lengths, where each input character converts to CHARLEN bytes.  */
++static void
++check_alloc (wchar_t wc, const char *mb, size_t charlen)
++{
++  enum { maxlen = 300 };
++  wchar_t input[maxlen + 1];
++  char expected[maxlen * MB_LEN_MAX + 1];
++
++  for (size_t len = 1; len <= maxlen; len++)
++    {
++      for (size_t i = 0; i < len; i++)
++	{
++	  input[i] = wc;
++	  memcpy (expected + i * charlen, mb, charlen);
++	}
++      input[len] = L'\0';
++      expected[len * charlen] = '\0';
++
++      char *p = NULL;
++      TEST_COMPARE (swscanf (input, L"%ms", &p), 1);
++      TEST_COMPARE_STRING (p, expected);
++      free (p);
++
++      p = NULL;
++      TEST_COMPARE (swscanf (input, L"%m[^x]", &p), 1);
++      TEST_COMPARE_STRING (p, expected);
++      free (p);
++    }
++}
++
++static int
++do_test (void)
++{
++  for (size_t i = 0; i < array_length (tests_c); i++)
++    check_test (&tests_c[i]);
++  check_alloc (L'a', "a", 1);
++
++  xsetlocale (LC_ALL, "de_DE.UTF-8");
++  for (size_t i = 0; i < array_length (tests_c); i++)
++    check_test (&tests_c[i]);
++  for (size_t i = 0; i < array_length (tests_utf8); i++)
++    check_test (&tests_utf8[i]);
++  check_alloc (L'a', "a", 1);
++  check_alloc (L'\u00e4', "\xc3\xa4", 2);
++  check_alloc (L'\u20ac', "\xe2\x82\xac", 3);
++
++  return 0;
++}
++
++#include <support/test-driver.c>
+diff --git a/stdio-common/vfscanf-internal.c b/stdio-common/vfscanf-internal.c
+index 1b82deffa7..a6700dde6a 100644
+--- a/stdio-common/vfscanf-internal.c
++++ b/stdio-common/vfscanf-internal.c
+@@ -1195,17 +1195,19 @@ __vfscanf_internal (FILE *s, const char *format, va_list argptr,
+ 		{
+ #ifdef COMPILE_WSCANF
+ 		  /* We have to emit the code to get into the initial
+-		     state.  */
++		     state.  __wcrtomb also stores the terminating null
++		     byte, which is included in N.  */
+ 		  char buf[MB_LEN_MAX];
+ 		  size_t n = __wcrtomb (buf, L'\0', &state);
+-		  if (n > 0 && (flags & MALLOC)
+-		      && str + n >= *strptr + strsize)
++		  if (__glibc_unlikely (n == (size_t) -1))
++		    encode_error ();
++		  if ((flags & MALLOC) && str - *strptr + n > strsize)
+ 		    {
+ 		      /* Enlarge the buffer.  */
+ 		      size_t strleng = str - *strptr;
+ 		      char *newstr;
+ 
+-		      newstr = (char *) realloc (*strptr, strleng + n + 1);
++		      newstr = (char *) realloc (*strptr, strleng + n);
+ 		      if (newstr == NULL)
+ 			{
+ 			  if (flags & POSIX_MALLOC)
+@@ -1225,13 +1227,14 @@ __vfscanf_internal (FILE *s, const char *format, va_list argptr,
+ 			{
+ 			  *strptr = newstr;
+ 			  str = newstr + strleng;
+-			  strsize = strleng + n + 1;
++			  strsize = strleng + n;
+ 			}
+ 		    }
+ 
+ 		  str = __mempcpy (str, buf, n);
+-#endif
++#else
+ 		  *str++ = '\0';
++#endif
+ 
+ 		  if ((flags & MALLOC) && str - *strptr != strsize)
+ 		    {
+@@ -3024,17 +3027,19 @@ digits_extended_fail:
+ 		{
+ #ifdef COMPILE_WSCANF
+ 		  /* We have to emit the code to get into the initial
+-		     state.  */
++		     state.  __wcrtomb also stores the terminating null
++		     byte, which is included in N.  */
+ 		  char buf[MB_LEN_MAX];
+ 		  size_t n = __wcrtomb (buf, L'\0', &state);
+-		  if (n > 0 && (flags & MALLOC)
+-		      && str + n >= *strptr + strsize)
++		  if (__glibc_unlikely (n == (size_t) -1))
++		    encode_error ();
++		  if ((flags & MALLOC) && str - *strptr + n > strsize)
+ 		    {
+ 		      /* Enlarge the buffer.  */
+ 		      size_t strleng = str - *strptr;
+ 		      char *newstr;
+ 
+-		      newstr = (char *) realloc (*strptr, strleng + n + 1);
++		      newstr = (char *) realloc (*strptr, strleng + n);
+ 		      if (newstr == NULL)
+ 			{
+ 			  if (flags & POSIX_MALLOC)
+@@ -3054,13 +3059,14 @@ digits_extended_fail:
+ 			{
+ 			  *strptr = newstr;
+ 			  str = newstr + strleng;
+-			  strsize = strleng + n + 1;
++			  strsize = strleng + n;
+ 			}
+ 		    }
+ 
+ 		  str = __mempcpy (str, buf, n);
+-#endif
++#else
+ 		  *str++ = '\0';
++#endif
+ 
+ 		  if ((flags & MALLOC) && str - *strptr != strsize)
+ 		    {
 diff --git a/stdlib/Makefile b/stdlib/Makefile
 index d587f054d1..992b7325dc 100644
 --- a/stdlib/Makefile
@@ -38801,10 +39297,22 @@ index 1f16103f8a..705586f0c0 100644
    /* If x lives in an interval, where |tan(x)|
       - is finite, then use a polynomial approximation of the form
 diff --git a/sysdeps/aarch64/fpu/tanf_sve.c b/sysdeps/aarch64/fpu/tanf_sve.c
-index f342583241..e850fb4882 100644
+index f342583241..c9a86a261f 100644
 --- a/sysdeps/aarch64/fpu/tanf_sve.c
 +++ b/sysdeps/aarch64/fpu/tanf_sve.c
-@@ -60,21 +60,16 @@ svfloat32_t SV_NAME_F1 (tan) (svfloat32_t x, const svbool_t pg)
+@@ -47,8 +47,10 @@ static const struct data
+ };
+ 
+ static svfloat32_t NOINLINE
+-special_case (svfloat32_t x, svfloat32_t y, svbool_t cmp)
++special_case (svfloat32_t x, svfloat32_t y, svbool_t cmp, svbool_t pred_alt)
+ {
++  svfloat32_t inv_y = svdivr_x (svptrue_b32 (), y, 1.0f);
++  y = svsel (pred_alt, inv_y, y);
+   return sv_call_f32 (tanf, x, y, cmp);
+ }
+ 
+@@ -60,21 +62,16 @@ svfloat32_t SV_NAME_F1 (tan) (svfloat32_t x, const svbool_t pg)
  {
    const struct data *d = ptr_barrier (&data);
  
@@ -38827,7 +39335,7 @@ index f342583241..e850fb4882 100644
    /* r = x - n * (pi/2)  (range reduction into 0 .. pi/4).  */
    svfloat32_t r;
    r = svmls_lane (x, n, pi_vals, 0);
-@@ -93,7 +88,7 @@ svfloat32_t SV_NAME_F1 (tan) (svfloat32_t x, const svbool_t pg)
+@@ -93,7 +90,7 @@ svfloat32_t SV_NAME_F1 (tan) (svfloat32_t x, const svbool_t pg)
  
    /* Evaluate polynomial approximation of tangent on [-pi/4, pi/4],
       using Estrin on z^2.  */
@@ -38836,7 +39344,7 @@ index f342583241..e850fb4882 100644
    svfloat32_t p01 = svmla_lane (sv_f32 (d->c0), z2, odd_coeffs, 0);
    svfloat32_t p23 = svmla_lane (sv_f32 (d->c2), z2, odd_coeffs, 1);
    svfloat32_t p45 = svmla_lane (sv_f32 (d->c4), z2, odd_coeffs, 2);
-@@ -106,13 +101,14 @@ svfloat32_t SV_NAME_F1 (tan) (svfloat32_t x, const svbool_t pg)
+@@ -106,13 +103,14 @@ svfloat32_t SV_NAME_F1 (tan) (svfloat32_t x, const svbool_t pg)
  
    svfloat32_t y = svmla_x (pg, z, p, svmul_x (pg, z, z2));
  
@@ -38850,7 +39358,7 @@ index f342583241..e850fb4882 100644
 +  svbool_t cmp = svacge (pg, x, d->range_val);
    if (__glibc_unlikely (svptest_any (pg, cmp)))
 -    return special_case (x, svsel (pred_alt, inv_y, y), cmp);
-+    return special_case (x, svdivr_x (pg, y, 1.0f), cmp);
++    return special_case (x, y, cmp, pred_alt);
  
 +  svfloat32_t inv_y = svdivr_x (pg, y, 1.0f);
    return svsel (pred_alt, inv_y, y);
@@ -42511,7 +43019,7 @@ index a76bb6e5b0..8cf00aa7e3 100644
  #ifndef PROCINFO_DECL
  = {
 diff --git a/sysdeps/powerpc/dl-procinfo.h b/sysdeps/powerpc/dl-procinfo.h
-index 68f4241095..b36697ba44 100644
+index 68f4241095..557942f7df 100644
 --- a/sysdeps/powerpc/dl-procinfo.h
 +++ b/sysdeps/powerpc/dl-procinfo.h
 @@ -22,22 +22,23 @@
@@ -42611,7 +43119,7 @@ index 68f4241095..b36697ba44 100644
 +
 +       /* We have to go through them all because the kernel added the
 +	  AT_HWCAP4 features starting with the high bits.  */
-+       for (int i = 0; i <= _DL_HWCAP_SIZE; ++i)
++       for (int i = 0; i < _DL_HWCAP_SIZE; ++i)
 +	 if (word & (1 << i))
 +	   _dl_printf (" %s", _dl_hwcap_string (_DL_HWCAP4_OFFSET + i));
         break;
@@ -45923,6 +46431,33 @@ index e5964b51b1..831ef79f80 100644
  
  __BEGIN_DECLS
  
+diff --git a/sysdeps/unix/sysv/linux/sys/pidfd.h b/sysdeps/unix/sysv/linux/sys/pidfd.h
+index 1078322062..fb0d5a2875 100644
+--- a/sysdeps/unix/sysv/linux/sys/pidfd.h
++++ b/sysdeps/unix/sysv/linux/sys/pidfd.h
+@@ -17,12 +17,15 @@
+    <https://www.gnu.org/licenses/>.  */
+ 
+ #ifndef _PIDFD_H
++#define _PIDFD_H 1
+ 
+ #include <fcntl.h>
+ #include <bits/types/siginfo_t.h>
+ 
+ #define PIDFD_NONBLOCK O_NONBLOCK
+ 
++__BEGIN_DECLS
++
+ /* Returns a file descriptor that refers to the process PID.  The
+    close-on-exec is set on the file descriptor.
+ 
+@@ -50,4 +53,6 @@ extern int pidfd_send_signal (int __pidfd, int __sig, siginfo_t *__info,
+    or -1 in case of an error.  */
+ extern pid_t pidfd_getpid (int __fd) __THROW;
+ 
++__END_DECLS
++
+ #endif /* _PIDFD_H  */
 diff --git a/sysdeps/unix/sysv/linux/sys/prctl.h b/sysdeps/unix/sysv/linux/sys/prctl.h
 index b13b846261..79a9b31273 100644
 --- a/sysdeps/unix/sysv/linux/sys/prctl.h

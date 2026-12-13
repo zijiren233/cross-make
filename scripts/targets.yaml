@@ -4,23 +4,23 @@
 
 # Default versions (used when not specified per-target)
 defaults:
-  GCC_VER: "15.2.0"
+  GCC_VER: "16.2.0"
   BINUTILS_VER: "2.47"
   GMP_VER: "6.3.0"
-  MPC_VER: "1.3.1"
+  MPC_VER: "1.4.1"
   MPFR_VER: "4.2.2"
-  ISL_VER: "0.27"
-  ZSTD_VER: "1.5.7"
-  LINUX_VER: "6.12.79"
+  ISL_VER: "0.28"
+  ZSTD_VER: "1.6.0"
+  LINUX_VER: "6.12.119"
   MUSL_VER: "1.2.6"
   GLIBC_VER: "2.42"
   MINGW_VER: "v14.0.0"
   FREEBSD_VER: "14.5"
-  NETBSD_VER: "10.2"
+  NETBSD_VER: "11.1"
   # clang toolchain mode (scripts/build.sh -e clang, litecross/Makefile.clang)
-  LLVM_VER: "23.1.5"
-  ZLIB_VER: "1.3.2"
-  LIBXML2_VER: "2.15.1"
+  LLVM_VER: "23.1.6"
+  ZLIB_VER: "1.4"
+  LIBXML2_VER: "2.15.4"
 
 targets:
   # ============================================================================
@@ -2360,10 +2360,10 @@ targets:
   - TARGET: x86_64-w64-mingw32
     MINGW_VER: "v14.0.0"
 
-  # Requires GCC 16.2+: aarch64 mingw long double ABI fix (aarch64-abi-ms.h)
+  # Needs GCC 16.2 or later for the aarch64 mingw long double ABI fix
+  # (aarch64-abi-ms.h): the default must not fall below it
   - TARGET: aarch64-w64-mingw32
     MINGW_VER: "v14.0.0"
-    GCC_VER: "16.2.0"
 
   # ============================================================================
   # FreeBSD 13 targets (13.x EOL, pruned from mirrors; sources on 14.5)
@@ -2427,22 +2427,22 @@ targets:
     FREEBSD_VER: "15.1"
 
   # ============================================================================
-  # NetBSD 10 targets (NETBSD_VER: 10.2)
+  # NetBSD 11 targets (NETBSD_VER: 11.1)
   # ============================================================================
   - TARGET: x86_64-unknown-netbsd
-    NETBSD_VER: "10.2"
+    NETBSD_VER: "11.1"
 
   - TARGET: i586-unknown-netbsdelf
-    NETBSD_VER: "10.2"
+    NETBSD_VER: "11.1"
 
   - TARGET: i686-unknown-netbsdelf
-    NETBSD_VER: "10.2"
+    NETBSD_VER: "11.1"
 
   - TARGET: sparc64-unknown-netbsd
-    NETBSD_VER: "10.2"
+    NETBSD_VER: "11.1"
 
   - TARGET: mipsel-unknown-netbsd
-    NETBSD_VER: "10.2"
+    NETBSD_VER: "11.1"
 
   - TARGET: powerpc-unknown-netbsd
-    NETBSD_VER: "10.2"
+    NETBSD_VER: "11.1"

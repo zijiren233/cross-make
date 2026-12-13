@@ -121,7 +121,7 @@ jobs:
             gpatch \
             coreutils \
             findutils \
-            gcc@14 \
+            gcc@16 \
             perl \
             libtool \
             bison \
@@ -133,7 +133,7 @@ jobs:
             ninja
 
           # Lock gcc/g++ in memory for faster access
-          GCC_PREFIX=$(brew --prefix gcc@14)
+          GCC_PREFIX=$(brew --prefix gcc@16)
           sudo vmtouch -l -h -f -d "$GCC_PREFIX"
 
       # Try cache first
@@ -273,8 +273,8 @@ jobs:
           find "${{ github.workspace }}/sources" -type f -exec touch {} +
           bash scripts/build.sh \
             -LDPl \
-            -c "gcc-14" \
-            -x "g++-14" \
+            -c "gcc-16" \
+            -x "g++-16" \
             -a \
             -S "${{ github.workspace }}/sources" \
             -R /Volumes/orig \

@@ -1,0 +1,55 @@
+Pass the include and library directory of --with-zstd to the build
+
+The configure adds the -I and -L of a --with-zstd directory to CXXFLAGS
+and LDFLAGS only. The compile of lto-compress.c uses CFLAGS, so a zstd
+outside the default include path ends in "fatal error: zstd.h: No such
+file or directory", and the toplevel make replaces LDFLAGS of the gcc
+build, so lto1 and lto-dump fail to link with "ld: library 'zstd' not
+found". Substitute both as ZSTD_CPPFLAGS and ZSTD_LDFLAGS and use them
+in the Makefile, as GCC 11 does.
+
+Patch-Source: https://gcc.gnu.org/git/?p=gcc.git;a=patch;h=776256757b3d12830e5449c41f1dd6c13fdf2868
+
+--- a/gcc/Makefile.in
++++ b/gcc/Makefile.in
+@@ -1075,7 +1075,8 @@
+ # Libs needed (at present) just for jcf-dump.
+ LDEXP_LIB = @LDEXP_LIB@
+ 
+-ZSTD_LIB = @ZSTD_LIB@
++ZSTD_INC = @ZSTD_CPPFLAGS@
++ZSTD_LIB = @ZSTD_LDFLAGS@ @ZSTD_LIB@
+ 
+ # Likewise, for use in the tools that must run on this machine
+ # even if we are cross-building GCC.
+@@ -2277,7 +2278,7 @@
+ version.o: $(REVISION) $(DATESTAMP) $(BASEVER) $(DEVPHASE)
+ 
+ # lto-compress.o needs $(ZLIBINC) added to the include flags.
+-CFLAGS-lto-compress.o += $(ZLIBINC)
++CFLAGS-lto-compress.o += $(ZLIBINC) $(ZSTD_INC)
+ 
+ CFLAGS-lto-streamer-in.o += -DTARGET_MACHINE=\"$(target_noncanonical)\"
+ 
+--- a/gcc/configure
++++ b/gcc/configure
+@@ -786,6 +786,8 @@
+ LIBICONV
+ ZSTD_LIB
+ ZSTD_INCLUDE
++ZSTD_LDFLAGS
++ZSTD_CPPFLAGS
+ DL_LIB
+ LDEXP_LIB
+ EXTRA_GCC_LIBS
+--- a/gcc/configure.ac
++++ b/gcc/configure.ac
+@@ -1339,6 +1339,8 @@
+ AC_SUBST(ZSTD_LIB)
+ ZSTD_CPPFLAGS=
+ ZSTD_LDFLAGS=
++AC_SUBST(ZSTD_CPPFLAGS)
++AC_SUBST(ZSTD_LDFLAGS)
+ AC_ARG_WITH(zstd,
+ 	[AS_HELP_STRING([--with-zstd=PATH],
+ 		[specify prefix directory for installed zstd library.

@@ -1,0 +1,18 @@
+Include isl/val.h in the graphite header
+
+GCC 6 includes isl/val_gmp.h for the declarations of the isl_val
+functions. Current isl releases declare only the mpz conversion functions
+in that header, so the compiler stops with 'isl_val_free' was not declared in
+this scope in graphite-isl-ast-to-gimple.c and 'isl_multi_val_zero' was not
+declared in this scope in graphite-optimize-isl.c. GCC 7 includes isl/val.h.
+
+--- a/gcc/graphite.h
++++ b/gcc/graphite.h
+@@ -26,6 +26,7 @@
+ #include <isl/options.h>
+ #include <isl/ctx.h>
+ #include <isl/val_gmp.h>
++#include <isl/val.h>
+ #include <isl/set.h>
+ #include <isl/union_set.h>
+ #include <isl/map.h>

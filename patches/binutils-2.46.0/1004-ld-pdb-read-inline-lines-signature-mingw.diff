@@ -1,0 +1,31 @@
+Fix the inline lines records of the PDB writer
+
+ld looked for the signature of a DEBUG_S_INLINEELINES subsection eight
+bytes into the data, which is where the offset of the file checksum
+entry of the first inlined function lies, and aborted the link with
+"unexpected DEBUG_S_INLINEELINES version" whenever that offset is not
+zero, as it is for any program whose first inlined function comes from a
+header.  Read the signature at the start of the subsection.  Also count
+the source files in 32 bits, so that the size of the checksum table does
+not wrap for a program with more than 65535 of them.
+
+--- a/ld/pdb.c
++++ b/ld/pdb.c
+@@ -1880,7 +1880,7 @@
+       return false;
+     }
+ 
+-  version = bfd_getl32 (data + sizeof (uint32_t) + sizeof (uint32_t));
++  version = bfd_getl32 (data);
+   if (version != CV_INLINEE_SOURCE_LINE_SIGNATURE)
+     {
+       einfo (_("%P: warning: unexpected DEBUG_S_INLINEELINES version %u\n"),
+@@ -4362,7 +4362,7 @@
+ 			      struct source_files_info *source)
+ {
+   uint16_t dedupe_source_files_count = 0;
+-  uint16_t source_files_count = 0;
++  uint32_t source_files_count = 0;
+   uint32_t strings_len = 0;
+   uint8_t *ptr;
+ 

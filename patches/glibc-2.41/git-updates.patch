@@ -20,10 +20,10 @@ index d0108d2caa..aa547a443f 100644
  $(common-objdir):$(subst $(empty) ,:,$(patsubst ../$(subdir),.,$(rpath-dirs:%=$(common-objpfx)%)))
  else  # build-static
 diff --git a/NEWS b/NEWS
-index b11422b060..b6bab59ca6 100644
+index b11422b060..6150486c24 100644
 --- a/NEWS
 +++ b/NEWS
-@@ -5,6 +5,47 @@ See the end for copying conditions.
+@@ -5,6 +5,63 @@ See the end for copying conditions.
  Please send GNU C library bug reports via <https://sourceware.org/bugzilla/>
  using `glibc' in the "product" field.
  
@@ -34,6 +34,10 @@ index b11422b060..b6bab59ca6 100644
 +* The glibc.rtld.execstack now supports a compatibility mode to allow
 +  programs that require an executable stack through dynamic loaded
 +  shared libraries.
++
++* The gettext functions now reject LANGUAGE values containing '/' or
++  equal to '..' for all programs.  Previously this check only applied
++  to SUID/SGID binaries.
 +
 +The following bugs were resolved with this release:
 +
@@ -67,6 +71,18 @@ index b11422b060..b6bab59ca6 100644
 +  [33601] aarch64: Do not link conform tests with -Wl,-z,force-bti
 +  [33814] glob: wordexp with WRDE_REUSE and WRDE_APPEND may return
 +    uninitialized memory
++  [34752] libc: <sys/pidfd.h> not protected for C++
++  [34774] locale: ISO-2022-CN-EXT iconv decoder: SO byte without a
++    designation advances the input pointer out of bounds
++    (CVE-2026-121758)
++  [34920] math: Bug in SVE pow and powf with mixed positive and negative
++    base lanes with integer exponent
++  [34922] math: AArch64: SVE tanf returns incorrect results when another
++    lane requires scalar fallback
++  [34923] math: AArch64: SVE acosh loses accuracy near 1 depending on
++    other vector lanes
++  [34989] stdio: Wide scanf %s and %[ write an extra null byte past the
++    destination (CVE-2026-115819)
 +
  Version 2.41
  
@@ -4713,6 +4729,34 @@ index 45c62acee5..244c61ad7a 100644
  									      \
      if (__builtin_expect (ch, 0) == SO)					      \
        {									      \
+diff --git a/iconvdata/iso-2022-cn-ext.c b/iconvdata/iso-2022-cn-ext.c
+index 47ec58f16e..8a05b55be9 100644
+--- a/iconvdata/iso-2022-cn-ext.c
++++ b/iconvdata/iso-2022-cn-ext.c
+@@ -248,12 +248,9 @@ enum
+       }									      \
+     else if (ch == SO)							      \
+       {									      \
+-	/* Switch to use GB2312, GB12345, CNS 11643 plane 1, or ISO-IR-165,   \
+-	   depending on which S0 designation came last.  The only problem     \
+-	   is what to do with faulty input files where no designator came.    \
+-	   XXX For now I'll default to use GB2312.  If this is not the	      \
+-	   best behavior (e.g., we should flag an error) let me know.  */     \
+-	++inptr;							      \
++	/* Switch to the character set designated last for SO.  A faulty      \
++	   input file may contain an SO byte without a prior SO               \
++	   designation; treat such a lone SO as an illegal sequence.  */      \
+ 	if ((ann & SO_ann) != 0)					      \
+ 	  switch (ann & SO_ann)						      \
+ 	    {								      \
+@@ -276,6 +273,7 @@ enum
+ 	  {								      \
+ 	    STANDARD_FROM_LOOP_ERR_HANDLER (1);				      \
+ 	  }								      \
++	++inptr;							      \
+ 	continue;							      \
+       }									      \
+     else if (ch == SI)							      \
 diff --git a/iconvdata/shift_jisx0213.c b/iconvdata/shift_jisx0213.c
 index 364298dcff..834fa81322 100644
 --- a/iconvdata/shift_jisx0213.c
@@ -4886,6 +4930,211 @@ index 0000000000..c9693e0efe
 +}
 +
 +#include <support/test-driver.c>
+diff --git a/iconvdata/tst-iconv-iso-2022-cn-ext.c b/iconvdata/tst-iconv-iso-2022-cn-ext.c
+index 7491e47ee6..53ea1a8863 100644
+--- a/iconvdata/tst-iconv-iso-2022-cn-ext.c
++++ b/iconvdata/tst-iconv-iso-2022-cn-ext.c
+@@ -25,6 +25,7 @@
+ 
+ #include <support/xunistd.h>
+ #include <support/check.h>
++#include <support/next_to_fault.h>
+ #include <support/support.h>
+ 
+ /* The test sets up a two memory page buffer with the second page marked
+@@ -37,6 +38,177 @@
+    character sets and may run out of buffer space while doing the
+    operation.  */
+ 
++/* FROM-direction regression tests for bug 34774: a lone SO (0x0e)
++   without any announced SO designation.  The error paths must leave
++   the input pointer on the offending SO byte, and //IGNORE must skip
++   it exactly once.  */
++
++static void
++test_lone_so_plain (void)
++{
++  iconv_t cd = iconv_open ("UTF-8", "ISO-2022-CN-EXT");
++  TEST_VERIFY_EXIT (cd != (iconv_t) -1);
++  char in[] = { 0x0e };
++  char out[8];
++  char *ip = in, *op = out;
++  size_t il = sizeof in, ol = sizeof out;
++  errno = 0;
++  TEST_COMPARE (iconv (cd, &ip, &il, &op, &ol), (size_t) -1);
++  TEST_COMPARE (errno, EILSEQ);
++  TEST_VERIFY (ip == in);
++  TEST_COMPARE (il, (size_t) 1);
++  TEST_COMPARE (iconv_close (cd), 0);
++}
++
++static void
++test_so_after_ascii (void)
++{
++  iconv_t cd = iconv_open ("UTF-8", "ISO-2022-CN-EXT");
++  TEST_VERIFY_EXIT (cd != (iconv_t) -1);
++  char in[] = { 'A', 0x0e, 'B' };
++  char out[8];
++  char *ip = in, *op = out;
++  size_t il = sizeof in, ol = sizeof out;
++  errno = 0;
++  TEST_COMPARE (iconv (cd, &ip, &il, &op, &ol), (size_t) -1);
++  TEST_COMPARE (errno, EILSEQ);
++  TEST_VERIFY (ip == in + 1);
++  TEST_COMPARE (il, (size_t) 2);
++  TEST_VERIFY (op == out + 1);
++  TEST_COMPARE_BLOB (out, op - out, "A", 1);
++  TEST_COMPARE (iconv_close (cd), 0);
++}
++
++static void
++test_lone_so_ignore (void)
++{
++  iconv_t cd = iconv_open ("UTF-8//IGNORE", "ISO-2022-CN-EXT");
++  TEST_VERIFY_EXIT (cd != (iconv_t) -1);
++  char in[] = { 0x0e, 'A', 'B' };
++  char out[8];
++  char *ip = in, *op = out;
++  size_t il = sizeof in, ol = sizeof out;
++  errno = 0;
++  /* With //IGNORE the offending SO must be skipped exactly once and the
++     following ASCII must be converted.  Note that glibc still reports
++     EILSEQ here: the ignore arm of STANDARD_FROM_LOOP_ERR_HANDLER does
++     not reset result, which stays __GCONV_ILLEGAL_INPUT, and the
++     iconv() wrapper maps that status to -1 plus EILSEQ
++     unconditionally (iconv/iconv.c).  */
++  TEST_COMPARE (iconv (cd, &ip, &il, &op, &ol), (size_t) -1);
++  TEST_COMPARE (errno, EILSEQ);
++  TEST_VERIFY (ip == in + 3);
++  TEST_COMPARE (il, (size_t) 0);
++  TEST_COMPARE_BLOB (out, op - out, "AB", 2);
++  TEST_COMPARE (iconv_close (cd), 0);
++}
++
++static void
++test_caller_skip_no_underflow (void)
++{
++  /* A caller that skips the offending byte on EILSEQ and calls
++     iconv() again.  With the fix, the first call reports the SO as
++     unconsumed input, so the skip drops the SO itself and the rest of
++     the input still converts.  */
++  iconv_t cd = iconv_open ("UTF-8", "ISO-2022-CN-EXT");
++  TEST_VERIFY_EXIT (cd != (iconv_t) -1);
++  char in[] = { 0x0e, 'A' };
++  char out[8];
++  char *ip = in, *op = out;
++  size_t il = sizeof in, ol = sizeof out;
++  errno = 0;
++  TEST_COMPARE (iconv (cd, &ip, &il, &op, &ol), (size_t) -1);
++  TEST_COMPARE (errno, EILSEQ);
++  /* The SO is the offending byte and must still be unconsumed; do not
++     run the caller-side skip unless this precondition holds, or the
++     test itself would advance past the end of the input.  */
++  TEST_VERIFY_EXIT (ip == in);
++  TEST_VERIFY_EXIT (il == 2);
++  ++ip;
++  --il;
++  op = out;
++  ol = sizeof out;
++  errno = 0;
++  TEST_COMPARE (iconv (cd, &ip, &il, &op, &ol), (size_t) 0);
++  TEST_COMPARE (il, (size_t) 0);
++  TEST_COMPARE ((size_t) (op - out), (size_t) 1);
++  TEST_COMPARE_BLOB (out, op - out, "A", 1);
++  TEST_COMPARE (iconv_close (cd), 0);
++}
++
++static void
++test_lone_so_tail_caller_skip (void)
++{
++  /* A lone SO at the end of the input.  Before the fix the first call
++     consumed the SO and left the remaining length at 0, so a caller
++     skipping the offending byte decremented that length to
++     (size_t) -1.  */
++  iconv_t cd = iconv_open ("UTF-8", "ISO-2022-CN-EXT");
++  TEST_VERIFY_EXIT (cd != (iconv_t) -1);
++  char in[] = { 'A', 0x0e };
++  char out[8];
++  char *ip = in, *op = out;
++  size_t il = sizeof in, ol = sizeof out;
++  errno = 0;
++  TEST_COMPARE (iconv (cd, &ip, &il, &op, &ol), (size_t) -1);
++  TEST_COMPARE (errno, EILSEQ);
++  TEST_VERIFY_EXIT (ip == in + 1);
++  TEST_VERIFY_EXIT (il == 1);
++  ++ip;
++  --il;
++  op = out;
++  ol = sizeof out;
++  errno = 0;
++  TEST_COMPARE (iconv (cd, &ip, &il, &op, &ol), (size_t) 0);
++  TEST_COMPARE (il, (size_t) 0);
++  TEST_COMPARE (iconv_close (cd), 0);
++}
++
++static void
++test_designated_so (void)
++{
++  /* Positive case: with an announced designation the SO switches to
++     the designated set, consumes exactly one byte, and the following
++     7-bit GB2312 pair converts.  ESC $ ) A designates GB2312;
++     0x52 0x3b is the 7-bit form of the GB2312 code for U+4E00.  */
++  iconv_t cd = iconv_open ("UTF-8", "ISO-2022-CN-EXT");
++  TEST_VERIFY_EXIT (cd != (iconv_t) -1);
++  char in[] = { 0x1b, '$', ')', 'A', 0x0e, 0x52, 0x3b, 0x0f, 'Z' };
++  char out[16];
++  char *ip = in, *op = out;
++  size_t il = sizeof in, ol = sizeof out;
++  errno = 0;
++  TEST_COMPARE (iconv (cd, &ip, &il, &op, &ol), (size_t) 0);
++  TEST_COMPARE (il, (size_t) 0);
++  TEST_COMPARE ((size_t) (op - out), (size_t) 4);
++  TEST_COMPARE_BLOB (out, 4, "\xe4\xb8\x80Z", 4);
++  TEST_COMPARE (iconv_close (cd), 0);
++}
++
++static void
++test_trailing_so_ignore (void)
++{
++  /* The shape from bug 34774: a lone SO as the last input byte with
++     //IGNORE.  Place the input right before an inaccessible page so
++     that a read past the end faults.  */
++  struct support_next_to_fault ntf = support_next_to_fault_allocate (2);
++  ntf.buffer[0] = 'A';
++  ntf.buffer[1] = 0x0e;
++  iconv_t cd = iconv_open ("UTF-8//IGNORE", "ISO-2022-CN-EXT");
++  TEST_VERIFY_EXIT (cd != (iconv_t) -1);
++  char out[8];
++  char *ip = ntf.buffer, *op = out;
++  size_t il = 2, ol = sizeof out;
++  errno = 0;
++  TEST_COMPARE (iconv (cd, &ip, &il, &op, &ol), (size_t) -1);
++  TEST_COMPARE (errno, EILSEQ);
++  TEST_VERIFY (ip == ntf.buffer + 2);
++  TEST_COMPARE (il, (size_t) 0);
++  TEST_COMPARE_BLOB (out, op - out, "A", 1);
++  TEST_COMPARE (iconv_close (cd), 0);
++  support_next_to_fault_free (&ntf);
++}
++
+ static int
+ do_test (void)
+ {
+@@ -122,6 +294,14 @@ do_test (void)
+ 
+   xmunmap (ntf, ntfsize);
+ 
++  test_trailing_so_ignore ();
++  test_lone_so_plain ();
++  test_so_after_ascii ();
++  test_lone_so_ignore ();
++  test_caller_skip_no_underflow ();
++  test_lone_so_tail_caller_skip ();
++  test_designated_so ();
++
+   return 0;
+ }
+ 
 diff --git a/iconvdata/tst-jisx0213-progress.c b/iconvdata/tst-jisx0213-progress.c
 new file mode 100644
 index 0000000000..7b2073be1f
@@ -5141,6 +5390,150 @@ index f5cee6caef..ba967833ad 100644
  
  #define RPC_THREAD_VARIABLE(x) (__rpc_thread_variables()->x)
  
+diff --git a/intl/Makefile b/intl/Makefile
+index 5aa42597f5..44f8f7d464 100644
+--- a/intl/Makefile
++++ b/intl/Makefile
+@@ -53,6 +53,7 @@ $(objpfx)plural.o: $(objpfx)plural.c
+ ifeq ($(run-built-tests),yes)
+ ifeq (yes,$(build-shared))
+ ifneq ($(strip $(MSGFMT)),:)
++tests += tst-gettext-path-traversal
+ tests-special += $(objpfx)tst-translit.out $(objpfx)tst-gettext.out \
+ 		 $(objpfx)tst-gettext2.out $(objpfx)tst-codeset.out \
+ 		 $(objpfx)tst-gettext3.out
+@@ -107,6 +108,7 @@ $(objpfx)tst-gettext6.out: tst-gettext6.sh $(objpfx)tst-gettext6
+ $(objpfx)tst-codeset.out: $(codeset_mo)
+ $(objpfx)tst-gettext3.out: $(codeset_mo)
+ $(objpfx)tst-gettext5.out: $(codeset_mo)
++$(objpfx)tst-gettext-path-traversal.out: $(codeset_mo)
+ endif
+ 
+ LOCALES := de_DE.ISO-8859-1 de_DE.UTF-8 en_US.ANSI_X3.4-1968 fr_FR.ISO-8859-1 \
+@@ -121,6 +123,7 @@ $(objpfx)tst-gettext4.out: $(gen-locales)
+ $(objpfx)tst-gettext5.out: $(gen-locales)
+ $(objpfx)tst-gettext6.out: $(gen-locales)
+ $(objpfx)tst-gettext-c-utf8.out: $(gen-locales)
++$(objpfx)tst-gettext-path-traversal.out: $(gen-locales)
+ $(objpfx)tst-translit.out: $(gen-locales)
+ endif
+ 
+@@ -140,6 +143,7 @@ CFLAGS-tst-gettext3.c += -DOBJPFX=\"$(objpfx)\"
+ CFLAGS-tst-gettext4.c += -DOBJPFX=\"$(objpfx)\"
+ CFLAGS-tst-gettext5.c += -DOBJPFX=\"$(objpfx)\"
+ CFLAGS-tst-gettext6.c += -DOBJPFX=\"$(objpfx)\"
++CFLAGS-tst-gettext-path-traversal.c += -DOBJPFX=\"$(objpfx)\"
+ 
+ ifeq ($(have-thread-library),yes)
+ ifeq (yes,$(build-shared))
+diff --git a/intl/dcigettext.c b/intl/dcigettext.c
+index 60fa3d73fe..ef910ebc2a 100644
+--- a/intl/dcigettext.c
++++ b/intl/dcigettext.c
+@@ -655,10 +655,10 @@ DCIGETTEXT (const char *domainname, const char *msgid1, const char *msgid2,
+ 	    *cp++ = *categoryvalue++;
+ 	  *cp = '\0';
+ 
+-	  /* When this is a SUID binary we must not allow accessing files
+-	     outside the dedicated directories.  */
+-	  if (ENABLE_SECURE && IS_PATH_WITH_DIR (single_locale))
+-	    /* Ignore this entry.  */
++	  /* Do not allow accessing files outside the dedicated
++	     directories.  */
++	  if (IS_PATH_WITH_DIR (single_locale)
++	      || strcmp (single_locale, "..") == 0)
+ 	    continue;
+ 	}
+ 
+diff --git a/intl/tst-gettext-path-traversal.c b/intl/tst-gettext-path-traversal.c
+new file mode 100644
+index 0000000000..95ad326f64
+--- /dev/null
++++ b/intl/tst-gettext-path-traversal.c
+@@ -0,0 +1,83 @@
++/* Test that LANGUAGE values with path traversal are rejected [BZ #17142].
++   Copyright (C) 2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <libintl.h>
++#include <locale.h>
++#include <stdlib.h>
++#include <support/check.h>
++#include <support/support.h>
++
++static const char *const domaindir = OBJPFX "domaindir";
++static const char *const localedir = OBJPFX "domaindir/de_DE";
++static const char *const msgdir = OBJPFX "domaindir/de_DE/LC_MESSAGES";
++
++static int
++do_test (void)
++{
++  unsetenv ("OUTPUT_CHARSET");
++  /* LANGUAGE is only consulted if the locale is not "C" or "C.<codeset>".
++     The catalog is in ISO-8859-1, as is the locale, so no conversion of
++     the translation takes place.  */
++  xsetlocale (LC_ALL, "de_DE.ISO-8859-1");
++  textdomain ("codeset");
++
++  /* Verify that a legitimate LANGUAGE value produces the expected
++     translation.  This exercises the normal lookup path and confirms
++     that the test .mo catalog is in place.  */
++  bindtextdomain ("codeset", domaindir);
++  setenv ("LANGUAGE", "de_DE", 1);
++  TEST_COMPARE_STRING (gettext ("cheese"), "K\344se");
++
++  /* A bare ".." must be rejected.  Without the fix this would resolve
++     to msgdir/../LC_MESSAGES/codeset.mo, which is the real catalog,
++     so the translation would succeed.  */
++  bindtextdomain ("codeset", msgdir);
++  setenv ("LANGUAGE", "..", 1);
++  TEST_COMPARE_STRING (gettext ("cheese"), "cheese");
++
++  /* A relative path that leaves and re-enters the catalog directory
++     must be rejected.  Without the fix this would resolve to
++     localedir/../de_DE/LC_MESSAGES/codeset.mo.  */
++  bindtextdomain ("codeset", localedir);
++  setenv ("LANGUAGE", "../de_DE", 1);
++  TEST_COMPARE_STRING (gettext ("cheese"), "cheese");
++
++  /* Multiple levels of directory traversal must be rejected.  Without
++     the fix this would resolve to
++     msgdir/../../de_DE/LC_MESSAGES/codeset.mo.  */
++  bindtextdomain ("codeset", msgdir);
++  setenv ("LANGUAGE", "../../de_DE", 1);
++  TEST_COMPARE_STRING (gettext ("cheese"), "cheese");
++
++  /* Invalid entries in a colon-separated LANGUAGE list must be
++     skipped individually; valid entries that follow are still
++     used.  */
++  bindtextdomain ("codeset", domaindir);
++  setenv ("LANGUAGE", "..:../de_DE:de_DE", 1);
++  TEST_COMPARE_STRING (gettext ("cheese"), "K\344se");
++
++  /* A path containing "/.." must be rejected.  Use localedir so the
++     binding changes, which invalidates the DCIGETTEXT result cache.  */
++  bindtextdomain ("codeset", localedir);
++  setenv ("LANGUAGE", "LC_MESSAGES/..", 1);
++  TEST_COMPARE_STRING (gettext ("cheese"), "cheese");
++
++  return 0;
++}
++
++#include <support/test-driver.c>
 diff --git a/io/fcntl.c b/io/fcntl.c
 index e88e28664c..b7dab1bb39 100644
 --- a/io/fcntl.c
@@ -6895,7 +7288,7 @@ index 0000000000..0e2985ad57
 +
 +#include <support/test-driver.c>
 diff --git a/posix/Makefile b/posix/Makefile
-index a650abf598..5358a3f8c1 100644
+index a650abf598..7238bee174 100644
 --- a/posix/Makefile
 +++ b/posix/Makefile
 @@ -303,6 +303,7 @@ tests := \
@@ -6941,7 +7334,15 @@ index a650abf598..5358a3f8c1 100644
    # tests-special
  endif
  endif
-@@ -771,3 +778,10 @@ $(objpfx)posix-conf-vars-def.h: $(..)scripts/gen-posix-conf-vars.awk \
+@@ -550,6 +557,7 @@ $(objpfx)tst-regexloc.out: $(gen-locales)
+ $(objpfx)tst-rxspencer.out: $(gen-locales)
+ $(objpfx)tst-rxspencer-no-utf8.out: $(gen-locales)
+ $(objpfx)tst-regcomp-truncated.out: $(gen-locales)
++$(objpfx)tst-regcomp-bracket-free.out: $(gen-locales)
+ endif
+ 
+ # If we will use the generic uname implementation, we must figure out what
+@@ -771,3 +779,10 @@ $(objpfx)posix-conf-vars-def.h: $(..)scripts/gen-posix-conf-vars.awk \
  	$(make-target-directory)
  	$(AWK) -f $(filter-out Makefile, $^) > $@.tmp
  	mv -f $@.tmp $@
@@ -6971,6 +7372,46 @@ index a0ed0d80ea..924effe3cd 100644
 +
 +struct environ_array *__environ_array_list;
 +environ_counter __environ_counter;
+diff --git a/posix/fnmatch_loop.c b/posix/fnmatch_loop.c
+index 9ec5e0edc6..83f8861653 100644
+--- a/posix/fnmatch_loop.c
++++ b/posix/fnmatch_loop.c
+@@ -537,7 +537,7 @@ FCT (const CHAR *pattern, const CHAR *string, const CHAR *string_end,
+ 				   that it was properly set in the loop
+ 				   above.   */
+                                 DIAG_PUSH_NEEDS_COMMENT;
+-                                DIAG_IGNORE_Os_NEEDS_COMMENT (8, "-Wmaybe-uninitialized");
++                                DIAG_IGNORE_NEEDS_COMMENT (16, "-Wmaybe-uninitialized");
+                                 if (! is_range
+ 
+ # if WIDE_CHAR_VERSION
+@@ -560,7 +560,7 @@ FCT (const CHAR *pattern, const CHAR *string, const CHAR *string_end,
+ 				   above it will be properly set by the loop.
+ 				   */
+                                 DIAG_PUSH_NEEDS_COMMENT;
+-                                DIAG_IGNORE_Os_NEEDS_COMMENT (8, "-Wmaybe-uninitialized");
++                                DIAG_IGNORE_NEEDS_COMMENT (16, "-Wmaybe-uninitialized");
+                                 cold = wextra[1 + wextra[0]];
+                                 DIAG_POP_NEEDS_COMMENT;
+ # else
+@@ -745,7 +745,7 @@ FCT (const CHAR *pattern, const CHAR *string, const CHAR *string_end,
+                                        means that it was properly set in the
+                                        loop above.   */
+                                     DIAG_PUSH_NEEDS_COMMENT;
+-                                    DIAG_IGNORE_Os_NEEDS_COMMENT (8, "-Wmaybe-uninitialized");
++                                    DIAG_IGNORE_NEEDS_COMMENT (16, "-Wmaybe-uninitialized");
+                                     cend = wextra[1 + wextra[0]];
+                                     DIAG_POP_NEEDS_COMMENT;
+ # else
+@@ -754,7 +754,7 @@ FCT (const CHAR *pattern, const CHAR *string, const CHAR *string_end,
+ 				       wextra above it will be properly set by
+ 				       the loop.   */
+                                     DIAG_PUSH_NEEDS_COMMENT;
+-                                    DIAG_IGNORE_Os_NEEDS_COMMENT (8, "-Wmaybe-uninitialized");
++                                    DIAG_IGNORE_NEEDS_COMMENT (16, "-Wmaybe-uninitialized");
+                                     idx += 1 + extra[idx];
+                                     DIAG_POP_NEEDS_COMMENT;
+                                     /* Adjust for the alignment.  */
 diff --git a/posix/fork.c b/posix/fork.c
 index 011e92fc1d..7f2370f2eb 100644
 --- a/posix/fork.c
@@ -6985,9 +7426,54 @@ index 011e92fc1d..7f2370f2eb 100644
    /* If we are not running multiple threads, we do not have to
       preserve lock state.  If fork runs from a signal handler, only
 diff --git a/posix/regcomp.c b/posix/regcomp.c
-index 69675d81f7..5c486cee56 100644
+index 69675d81f7..76c26e5889 100644
 --- a/posix/regcomp.c
 +++ b/posix/regcomp.c
+@@ -2758,19 +2758,17 @@ build_range_exp (const reg_syntax_t syntax,
+ 	       are NULL if *range_alloc == 0.  */
+ 	    new_array_start = re_realloc (mbcset->range_starts, wchar_t,
+ 					  new_nranges);
++	    if (new_array_start != NULL)
++	      mbcset->range_starts = new_array_start;
+ 	    new_array_end = re_realloc (mbcset->range_ends, wchar_t,
+ 					new_nranges);
++	    if (new_array_end != NULL)
++	      mbcset->range_ends = new_array_end;
+ 
+ 	    if (__glibc_unlikely (new_array_start == NULL
+ 				  || new_array_end == NULL))
+-	      {
+-		re_free (new_array_start);
+-		re_free (new_array_end);
+-		return REG_ESPACE;
+-	      }
++	      return REG_ESPACE;
+ 
+-	    mbcset->range_starts = new_array_start;
+-	    mbcset->range_ends = new_array_end;
+ 	    *range_alloc = new_nranges;
+ 	  }
+ 
+@@ -2990,15 +2988,17 @@ build_range_exp (bitset_t sbcset, re_charset_t *mbcset, Idx *range_alloc,
+ 	  new_nranges = 2 * mbcset->nranges + 1;
+ 	  new_array_start = re_realloc (mbcset->range_starts, uint32_t,
+ 					new_nranges);
++	  if (new_array_start != NULL)
++	    mbcset->range_starts = new_array_start;
+ 	  new_array_end = re_realloc (mbcset->range_ends, uint32_t,
+ 				      new_nranges);
++	  if (new_array_end != NULL)
++	    mbcset->range_ends = new_array_end;
+ 
+           if (__glibc_unlikely (new_array_start == NULL
+                                 || new_array_end == NULL))
+ 	    return REG_ESPACE;
+ 
+-	  mbcset->range_starts = new_array_start;
+-	  mbcset->range_ends = new_array_end;
+ 	  *range_alloc = new_nranges;
+ 	}
+ 
 @@ -3384,6 +3384,7 @@ parse_bracket_exp (re_string_t *regexp, re_dfa_t *dfa, re_token_t *token,
      {
  #ifdef RE_ENABLE_I18N
@@ -7006,13 +7492,68 @@ index 69675d81f7..5c486cee56 100644
  #endif /* RE_ENABLE_I18N */
    return NULL;
  }
+diff --git a/posix/regex_internal.c b/posix/regex_internal.c
+index b3b2b7d58a..6463a676af 100644
+--- a/posix/regex_internal.c
++++ b/posix/regex_internal.c
+@@ -1430,24 +1430,22 @@ re_dfa_add_node (re_dfa_t *dfa, re_token_t token)
+       if (__glibc_unlikely (new_nodes == NULL))
+ 	return -1;
+       dfa->nodes = new_nodes;
++      dfa->nodes_alloc = new_nodes_alloc;
+       new_nexts = re_realloc (dfa->nexts, Idx, new_nodes_alloc);
++      if (new_nexts != NULL)
++	dfa->nexts = new_nexts;
+       new_indices = re_realloc (dfa->org_indices, Idx, new_nodes_alloc);
++      if (new_indices != NULL)
++	dfa->org_indices = new_indices;
+       new_edests = re_realloc (dfa->edests, re_node_set, new_nodes_alloc);
++      if (new_edests != NULL)
++	dfa->edests = new_edests;
+       new_eclosures = re_realloc (dfa->eclosures, re_node_set, new_nodes_alloc);
++      if (new_eclosures != NULL)
++	dfa->eclosures = new_eclosures;
+       if (__glibc_unlikely (new_nexts == NULL || new_indices == NULL
+ 			    || new_edests == NULL || new_eclosures == NULL))
+-	{
+-	   re_free (new_nexts);
+-	   re_free (new_indices);
+-	   re_free (new_edests);
+-	   re_free (new_eclosures);
+-	   return -1;
+-	}
+-      dfa->nexts = new_nexts;
+-      dfa->org_indices = new_indices;
+-      dfa->edests = new_edests;
+-      dfa->eclosures = new_eclosures;
+-      dfa->nodes_alloc = new_nodes_alloc;
++	return -1;
+     }
+   dfa->nodes[dfa->nodes_len] = token;
+   dfa->nodes[dfa->nodes_len].constraint = 0;
+diff --git a/posix/regexec.c b/posix/regexec.c
+index fc1310025f..ecff734788 100644
+--- a/posix/regexec.c
++++ b/posix/regexec.c
+@@ -4142,10 +4142,7 @@ match_ctx_add_entry (re_match_context_t *mctx, Idx node, Idx str_idx, Idx from,
+       new_entry = re_realloc (mctx->bkref_ents, struct re_backref_cache_entry,
+ 			      mctx->abkref_ents * 2);
+       if (__glibc_unlikely (new_entry == NULL))
+-	{
+-	  re_free (mctx->bkref_ents);
+-	  return REG_ESPACE;
+-	}
++	return REG_ESPACE;
+       mctx->bkref_ents = new_entry;
+       memset (mctx->bkref_ents + mctx->nbkref_ents, '\0',
+ 	      sizeof (struct re_backref_cache_entry) * mctx->abkref_ents);
 diff --git a/posix/tst-regcomp-bracket-free.c b/posix/tst-regcomp-bracket-free.c
 new file mode 100644
-index 0000000000..3c091d8c44
+index 0000000000..1feb6cb3b9
 --- /dev/null
 +++ b/posix/tst-regcomp-bracket-free.c
-@@ -0,0 +1,176 @@
-+/* Test regcomp bracket parsing with injected allocation failures (bug 33185).
+@@ -0,0 +1,335 @@
++/* Test regcomp parsing with injected allocation failures (bug 33185).
 +   Copyright (C) 2025 Free Software Foundation, Inc.
 +   This file is part of the GNU C Library.
 +
@@ -7033,15 +7574,25 @@ index 0000000000..3c091d8c44
 +/* This test invokes regcomp multiple times, failing one memory
 +   allocation in each call.  The function call should fail with
 +   REG_ESPACE (or succeed if it can recover from the allocation
-+   failure).  Previously, there was double-free bug.  */
++   failure).  Previously, there were double-free bugs on the partial
++   allocation-failure paths of parse_bracket_exp (bug 33185),
++   re_dfa_add_node and build_range_exp (bugs 31935 and 34991).
++
++   To detect these deterministically, the allocator is interposed and
++   every pointer it hands out is tracked while a regcomp call is in
++   progress.  */
 +
 +#include <errno.h>
++#include <locale.h>
 +#include <regex.h>
++#include <stdbool.h>
++#include <stddef.h>
 +#include <stdio.h>
 +#include <string.h>
 +#include <support/check.h>
 +#include <support/namespace.h>
 +#include <support/support.h>
++#include <support/xdlfcn.h>
 +
 +/* Data structure allocated via MAP_SHARED, so that writes from the
 +   subprocess are visible.  */
@@ -7053,8 +7604,12 @@ index 0000000000..3c091d8c44
 +  /* If this number is reached, one allocation fails.  */
 +  volatile unsigned int failing_allocation;
 +
-+  /* The subprocess stores the expected name here.  */
-+  char name[100];
++  /* Incremented by the free interposer when a double free or a free of
++     a stale pointer is detected during a tracked call.  */
++  volatile unsigned int corruption;
++
++  /* Set nonzero if the tracking registry overflows.  */
++  volatile unsigned int overflow;
 +};
 +
 +/* Allocation count in shared mapping.  */
@@ -7074,7 +7629,81 @@ index 0000000000..3c091d8c44
 +    return false;
 +}
 +
-+/* Failure-injecting wrappers for allocation functions used by glibc.  */
++/* While TRACKING is set, every pointer returned by the allocator is recorded,
++   and free is validated against the recorded set.  The registry itself never
++   allocates.  */
++enum { HEAP_MAX = 8192 };
++static void *heap_ptr[HEAP_MAX];
++static bool heap_live[HEAP_MAX];
++static size_t heap_count;
++static bool tracking;
++
++static void *(*real_malloc) (size_t);
++static void *(*real_calloc) (size_t, size_t);
++static void *(*real_realloc) (void *, size_t);
++static void (*real_free) (void *);
++
++static void __attribute__ ((constructor))
++resolve_allocator (void)
++{
++  real_malloc = xdlsym (RTLD_NEXT, "malloc");
++  real_calloc = xdlsym (RTLD_NEXT, "calloc");
++  real_realloc = xdlsym (RTLD_NEXT, "realloc");
++  real_free = xdlsym (RTLD_NEXT, "free");
++}
++
++static void
++heap_track_reset (void)
++{
++  heap_count = 0;
++}
++
++static void
++heap_record_alloc (void *p)
++{
++  if (p == NULL)
++    return;
++  for (size_t i = 0; i < heap_count; ++i)
++    if (heap_ptr[i] == p)
++      {
++	heap_live[i] = true;
++	return;
++      }
++  if (heap_count < HEAP_MAX)
++    {
++      heap_ptr[heap_count] = p;
++      heap_live[heap_count] = true;
++      ++heap_count;
++    }
++  else if (shared != NULL)
++    shared->overflow = shared->overflow + 1;
++}
++
++/* Result of validating a free against the tracking registry.  */
++enum heap_free_status
++{
++  HEAP_FREE_OK,		/* P was live and is now marked released.  */
++  HEAP_FREE_DOUBLE,	/* P was already released (double or stale free).  */
++  HEAP_FREE_UNTRACKED,	/* P is not tracked (allocated before tracking).  */
++};
++
++/* Mark P as released and report whether the free is valid.  */
++static enum heap_free_status
++heap_record_free (void *p)
++{
++  for (size_t i = 0; i < heap_count; ++i)
++    if (heap_ptr[i] == p)
++      {
++	if (!heap_live[i])
++	  return HEAP_FREE_DOUBLE;
++	heap_live[i] = false;
++	return HEAP_FREE_OK;
++      }
++  return HEAP_FREE_UNTRACKED;
++}
++
++/* Failure-injecting, tracking wrappers for the allocation functions
++   used by glibc.  */
 +
 +void *
 +malloc (size_t size)
@@ -7084,8 +7713,10 @@ index 0000000000..3c091d8c44
 +      errno = ENOMEM;
 +      return NULL;
 +    }
-+  extern __typeof (malloc) __libc_malloc;
-+  return __libc_malloc (size);
++  void *p = real_malloc (size);
++  if (tracking)
++    heap_record_alloc (p);
++  return p;
 +}
 +
 +void *
@@ -7096,8 +7727,10 @@ index 0000000000..3c091d8c44
 +      errno = ENOMEM;
 +      return NULL;
 +    }
-+  extern __typeof (calloc) __libc_calloc;
-+  return __libc_calloc (a, b);
++  void *p = real_calloc (a, b);
++  if (tracking)
++    heap_record_alloc (p);
++  return p;
 +}
 +
 +void *
@@ -7108,8 +7741,33 @@ index 0000000000..3c091d8c44
 +      errno = ENOMEM;
 +      return NULL;
 +    }
-+  extern __typeof (realloc) __libc_realloc;
-+  return __libc_realloc (ptr, size);
++  void *p = real_realloc (ptr, size);
++  if (tracking && p != NULL)
++    {
++      if (ptr != NULL && p != ptr)
++	heap_record_free (ptr);
++      heap_record_alloc (p);
++    }
++  return p;
++}
++
++void
++free (void *ptr)
++{
++  if (ptr == NULL)
++    return;
++  if (tracking)
++    {
++      if (heap_record_free (ptr) == HEAP_FREE_DOUBLE)
++	{
++	  /* Record it and drop the free so the heap is not corrupted
++	     further.  */
++	  if (shared != NULL)
++	    shared->corruption = shared->corruption + 1;
++	  return;
++	}
++    }
++  real_free (ptr);
 +}
 +
 +/* No-op subprocess to verify that support_isolate_in_subprocess does
@@ -7117,6 +7775,27 @@ index 0000000000..3c091d8c44
 +static void
 +no_op (void *ignored)
 +{
++}
++
++/* regcomp flags for the pattern under test.  */
++static int test_cflags;
++
++static int
++compile_tracked (const char *regexp)
++{
++  regex_t reg;
++  heap_track_reset ();
++  shared->corruption = 0;
++  shared->overflow = 0;
++  tracking = true;
++  int ret = regcomp (&reg, regexp, test_cflags);
++  tracking = false;
++  if (ret == 0)
++    regfree (&reg);
++  TEST_COMPARE (shared->corruption, 0);
++  /* A registry overflow means tracking was incomplete.  */
++  TEST_COMPARE (shared->overflow, 0);
++  return ret;
 +}
 +
 +/* Perform a regcomp call in a subprocess.  Used to count its
@@ -7128,8 +7807,7 @@ index 0000000000..3c091d8c44
 +
 +  shared->allocation_count = 0;
 +
-+  regex_t reg;
-+  TEST_COMPARE (regcomp (&reg, regexp, 0), 0);
++  TEST_COMPARE (compile_tracked (regexp), 0);
 +}
 +
 +/* Perform regcomp in a subprocess with fault injection.  */
@@ -7139,8 +7817,7 @@ index 0000000000..3c091d8c44
 +  const char *regexp = regexp1;
 +  unsigned int inject_at = shared->failing_allocation;
 +
-+  regex_t reg;
-+  int ret = regcomp (&reg, regexp, 0);
++  int ret = compile_tracked (regexp);
 +
 +  if (ret != 0)
 +    {
@@ -7151,11 +7828,39 @@ index 0000000000..3c091d8c44
 +    }
 +}
 +
++static void
++run_pattern (const char *regexp, int cflags, const char *locale)
++{
++  test_cflags = cflags;
++
++  /* Disable fault injection before switching locale, setlocale must not
++     see an injected failure.  */
++  shared->failing_allocation = ~0U;
++  xsetlocale (LC_ALL, locale == NULL ? "C" : locale);
++
++  /* Count the allocations of a successful call.  */
++  support_isolate_in_subprocess (initialize, (void *) regexp);
++
++  /* The number of allocations in the successful case, plus some
++     slack.  Once the number of expected allocations is exceeded,
++     injecting further failures does not make a difference.  */
++  unsigned int maximum_allocation_count = shared->allocation_count;
++  printf ("info: pattern \"%s\" (locale %s) performs %u allocations\n",
++	  regexp, locale == NULL ? "C" : locale, maximum_allocation_count);
++  maximum_allocation_count += 10;
++
++  for (unsigned int inject_at = 0; inject_at <= maximum_allocation_count;
++       ++inject_at)
++    {
++      shared->allocation_count = 0;
++      shared->failing_allocation = inject_at;
++      support_isolate_in_subprocess (test_in_subprocess, (void *) regexp);
++    }
++}
++
 +static int
 +do_test (void)
 +{
-+  char regexp[] = "[:alpha:]";
-+
 +  shared = support_shared_allocate (sizeof (*shared));
 +
 +  /* Disable fault injection.  */
@@ -7164,23 +7869,18 @@ index 0000000000..3c091d8c44
 +  support_isolate_in_subprocess (no_op, NULL);
 +  TEST_COMPARE (shared->allocation_count, 0);
 +
-+  support_isolate_in_subprocess (initialize, regexp);
++  /* Bracket expression parsing (parse_bracket_exp, bug 33185).  */
++  run_pattern ("[:alpha:]", 0, NULL);
 +
-+  /* The number of allocations in the successful case, plus some
-+     slack.  Once the number of expected allocations is exceeded,
-+     injecting further failures does not make a difference.  */
-+  unsigned int maximum_allocation_count = shared->allocation_count;
-+  printf ("info: successful call performs %u allocations\n",
-+          maximum_allocation_count);
-+  maximum_allocation_count += 10;
++  /* NFA node array growth in re_dfa_add_node (bug 34991).  The initial
++     nodes_alloc is the pattern length + 1; the interval duplicates the
++     'a' node 64 times, so the node arrays are grown several times.  */
++  run_pattern ("a{64}", REG_EXTENDED, NULL);
 +
-+  for (unsigned int inject_at = 0; inject_at <= maximum_allocation_count;
-+       ++inject_at)
-+    {
-+      shared->allocation_count = 0;
-+      shared->failing_allocation = inject_at;
-+      support_isolate_in_subprocess (test_in_subprocess, regexp);
-+    }
++  /* Range array growth in build_range_exp (bugs 31935 and 34991).  A
++     multibyte locale stores the ranges in the mbcset arrays, and
++     multiple ranges force the growth realloc.  */
++  run_pattern ("[a-bc-de-fg-hi-jk-lm-no-pq-rs-t]", 0, "en_US.UTF-8");
 +
 +  support_shared_free (shared);
 +
@@ -9352,7 +10052,7 @@ index 3ccbe71db9..4e9c57f3cb 100644
       .conf = "options trust-ad\n"
       "nameserver 192.0.2.1\n",
 diff --git a/stdio-common/Makefile b/stdio-common/Makefile
-index 840289afd9..72c18e5dc1 100644
+index 840289afd9..26b73fcb67 100644
 --- a/stdio-common/Makefile
 +++ b/stdio-common/Makefile
 @@ -232,6 +232,8 @@ tests := \
@@ -9364,15 +10064,25 @@ index 840289afd9..72c18e5dc1 100644
    tst-cookie \
    tst-dprintf-length \
    tst-fdopen \
-@@ -309,6 +311,7 @@ tests := \
+@@ -309,7 +311,9 @@ tests := \
    tst-vfprintf-user-type \
    tst-vfprintf-width-i18n \
    tst-vfprintf-width-prec-alloc \
 +  tst-vfscanf-bz34008 \
    tst-wc-printf \
++  tst-wscanf-nul \
    tstdiomisc \
    tstgetln \
-@@ -513,6 +516,9 @@ tst-printf-bz18872-ENV = MALLOC_TRACE=$(objpfx)tst-printf-bz18872.mtrace \
+   tstscanf \
+@@ -506,6 +510,7 @@ $(objpfx)tst-vfprintf-mbs-prec.out: $(gen-locales)
+ $(objpfx)tst-vfprintf-width-i18n.out: $(gen-locales)
+ $(objpfx)tst-grouping3.out: $(gen-locales)
+ $(objpfx)tst-scanf-to_inpunct.out: $(gen-locales)
++$(objpfx)tst-wscanf-nul.out: $(gen-locales)
+ endif
+ 
+ tst-printf-bz18872-ENV = MALLOC_TRACE=$(objpfx)tst-printf-bz18872.mtrace \
+@@ -513,6 +518,9 @@ tst-printf-bz18872-ENV = MALLOC_TRACE=$(objpfx)tst-printf-bz18872.mtrace \
  tst-vfprintf-width-prec-ENV = \
    MALLOC_TRACE=$(objpfx)tst-vfprintf-width-prec.mtrace \
    LD_PRELOAD=$(common-objpfx)/malloc/libc_malloc_debug.so
@@ -9675,8 +10385,183 @@ index 0000000000..48371c8a3d
 +}
 +
 +#include <support/test-driver.c>
+diff --git a/stdio-common/tst-wscanf-nul.c b/stdio-common/tst-wscanf-nul.c
+new file mode 100644
+index 0000000000..bda1bcd7ed
+--- /dev/null
++++ b/stdio-common/tst-wscanf-nul.c
+@@ -0,0 +1,169 @@
++/* Test that wide scanf %s and %[ store a single null terminator.
++   Copyright (C) 2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <array_length.h>
++#include <limits.h>
++#include <locale.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <wchar.h>
++#include <support/check.h>
++#include <support/next_to_fault.h>
++#include <support/support.h>
++#include <support/test-driver.h>
++#include <support/xstdio.h>
++
++struct test
++{
++  const wchar_t *input;
++  const wchar_t *format;
++  /* The same conversion with the 'm' modifier.  */
++  const wchar_t *mformat;
++  /* Multibyte result, without the terminating null byte.  */
++  const char *expected;
++};
++
++static const struct test tests_c[] =
++  {
++    { L"abcd", L"%4s", L"%4ms", "abcd" },
++    { L"abcdef", L"%4s", L"%4ms", "abcd" },
++    { L"ab", L"%4s", L"%4ms", "ab" },
++    { L"abcd", L"%s", L"%ms", "abcd" },
++    { L"a", L"%1s", L"%1ms", "a" },
++    { L"abcd", L"%4[a-z]", L"%4m[a-z]", "abcd" },
++    { L"abcdef", L"%4[a-z]", L"%4m[a-z]", "abcd" },
++    { L"abcd", L"%[^x]", L"%m[^x]", "abcd" },
++  };
++
++static const struct test tests_utf8[] =
++  {
++    { L"\u00e4\u00f6\u00fc", L"%3s", L"%3ms", "\xc3\xa4\xc3\xb6\xc3\xbc" },
++    { L"\u00e4\u00f6\u00fcx", L"%3s", L"%3ms", "\xc3\xa4\xc3\xb6\xc3\xbc" },
++    { L"\u00e4\u00f6\u00fc", L"%s", L"%ms", "\xc3\xa4\xc3\xb6\xc3\xbc" },
++    { L"\u00e4\u00f6\u00fc", L"%3[^x]", L"%3m[^x]",
++      "\xc3\xa4\xc3\xb6\xc3\xbc" },
++    { L"\u00e4\u00f6\u00fcx", L"%[^x]", L"%m[^x]",
++      "\xc3\xa4\xc3\xb6\xc3\xbc" },
++  };
++
++/* Store the conversion into a buffer of exactly the size required for
++   the expected result and its terminator, followed by an inaccessible
++   page, so a write past the terminator faults.  */
++static void
++check_buffer (const struct test *t, FILE *fp)
++{
++  size_t size = strlen (t->expected) + 1;
++  struct support_next_to_fault ntf = support_next_to_fault_allocate (size);
++  memset (ntf.buffer, 0xff, size);
++
++  int r = fp == NULL
++	  ? swscanf (t->input, t->format, ntf.buffer)
++	  : fwscanf (fp, t->format, ntf.buffer);
++  TEST_COMPARE (r, 1);
++  TEST_COMPARE_BLOB (ntf.buffer, size, t->expected, size);
++
++  support_next_to_fault_free (&ntf);
++}
++
++/* Same as check_buffer, but with the 'm' modifier allocating the
++   result.  */
++static void
++check_malloc (const struct test *t, FILE *fp)
++{
++  char *p = NULL;
++  int r = fp == NULL
++	  ? swscanf (t->input, t->mformat, &p)
++	  : fwscanf (fp, t->mformat, &p);
++  TEST_COMPARE (r, 1);
++  TEST_COMPARE_STRING (p, t->expected);
++  free (p);
++}
++
++static void
++check_test (const struct test *t)
++{
++  if (test_verbose > 0)
++    printf ("info: input \"%ls\" format \"%ls\"\n", t->input, t->format);
++
++  check_buffer (t, NULL);
++  check_malloc (t, NULL);
++
++  /* fmemopen streams can not be wide oriented, so use a temporary
++     file instead.  */
++  FILE *fp = tmpfile ();
++  TEST_VERIFY_EXIT (fp != NULL);
++  TEST_VERIFY_EXIT (fputws (t->input, fp) >= 0);
++  rewind (fp);
++  check_buffer (t, fp);
++  rewind (fp);
++  check_malloc (t, fp);
++  xfclose (fp);
++}
++
++/* Exercise the 'm' modifier buffer growth for a range of input
++   lengths, where each input character converts to CHARLEN bytes.  */
++static void
++check_alloc (wchar_t wc, const char *mb, size_t charlen)
++{
++  enum { maxlen = 300 };
++  wchar_t input[maxlen + 1];
++  char expected[maxlen * MB_LEN_MAX + 1];
++
++  for (size_t len = 1; len <= maxlen; len++)
++    {
++      for (size_t i = 0; i < len; i++)
++	{
++	  input[i] = wc;
++	  memcpy (expected + i * charlen, mb, charlen);
++	}
++      input[len] = L'\0';
++      expected[len * charlen] = '\0';
++
++      char *p = NULL;
++      TEST_COMPARE (swscanf (input, L"%ms", &p), 1);
++      TEST_COMPARE_STRING (p, expected);
++      free (p);
++
++      p = NULL;
++      TEST_COMPARE (swscanf (input, L"%m[^x]", &p), 1);
++      TEST_COMPARE_STRING (p, expected);
++      free (p);
++    }
++}
++
++static int
++do_test (void)
++{
++  for (size_t i = 0; i < array_length (tests_c); i++)
++    check_test (&tests_c[i]);
++  check_alloc (L'a', "a", 1);
++
++  xsetlocale (LC_ALL, "de_DE.UTF-8");
++  for (size_t i = 0; i < array_length (tests_c); i++)
++    check_test (&tests_c[i]);
++  for (size_t i = 0; i < array_length (tests_utf8); i++)
++    check_test (&tests_utf8[i]);
++  check_alloc (L'a', "a", 1);
++  check_alloc (L'\u00e4', "\xc3\xa4", 2);
++  check_alloc (L'\u20ac', "\xe2\x82\xac", 3);
++
++  return 0;
++}
++
++#include <support/test-driver.c>
 diff --git a/stdio-common/vfscanf-internal.c b/stdio-common/vfscanf-internal.c
-index 87f23b5845..fabb0ec874 100644
+index 87f23b5845..980495bb11 100644
 --- a/stdio-common/vfscanf-internal.c
 +++ b/stdio-common/vfscanf-internal.c
 @@ -780,9 +780,9 @@ __vfscanf_internal (FILE *s, const char *format, va_list argptr,
@@ -9752,6 +10637,88 @@ index 87f23b5845..fabb0ec874 100644
  	      if ((flags & MALLOC) && wstr - (wchar_t *) *strptr != strsize)
  		{
  		  wchar_t *cp = (wchar_t *) realloc (*strptr,
+@@ -1195,17 +1204,19 @@ __vfscanf_internal (FILE *s, const char *format, va_list argptr,
+ 		{
+ #ifdef COMPILE_WSCANF
+ 		  /* We have to emit the code to get into the initial
+-		     state.  */
++		     state.  __wcrtomb also stores the terminating null
++		     byte, which is included in N.  */
+ 		  char buf[MB_LEN_MAX];
+ 		  size_t n = __wcrtomb (buf, L'\0', &state);
+-		  if (n > 0 && (flags & MALLOC)
+-		      && str + n >= *strptr + strsize)
++		  if (__glibc_unlikely (n == (size_t) -1))
++		    encode_error ();
++		  if ((flags & MALLOC) && str - *strptr + n > strsize)
+ 		    {
+ 		      /* Enlarge the buffer.  */
+ 		      size_t strleng = str - *strptr;
+ 		      char *newstr;
+ 
+-		      newstr = (char *) realloc (*strptr, strleng + n + 1);
++		      newstr = (char *) realloc (*strptr, strleng + n);
+ 		      if (newstr == NULL)
+ 			{
+ 			  if (flags & POSIX_MALLOC)
+@@ -1225,13 +1236,14 @@ __vfscanf_internal (FILE *s, const char *format, va_list argptr,
+ 			{
+ 			  *strptr = newstr;
+ 			  str = newstr + strleng;
+-			  strsize = strleng + n + 1;
++			  strsize = strleng + n;
+ 			}
+ 		    }
+ 
+ 		  str = __mempcpy (str, buf, n);
+-#endif
++#else
+ 		  *str++ = '\0';
++#endif
+ 
+ 		  if ((flags & MALLOC) && str - *strptr != strsize)
+ 		    {
+@@ -3068,17 +3080,19 @@ digits_extended_fail:
+ 		{
+ #ifdef COMPILE_WSCANF
+ 		  /* We have to emit the code to get into the initial
+-		     state.  */
++		     state.  __wcrtomb also stores the terminating null
++		     byte, which is included in N.  */
+ 		  char buf[MB_LEN_MAX];
+ 		  size_t n = __wcrtomb (buf, L'\0', &state);
+-		  if (n > 0 && (flags & MALLOC)
+-		      && str + n >= *strptr + strsize)
++		  if (__glibc_unlikely (n == (size_t) -1))
++		    encode_error ();
++		  if ((flags & MALLOC) && str - *strptr + n > strsize)
+ 		    {
+ 		      /* Enlarge the buffer.  */
+ 		      size_t strleng = str - *strptr;
+ 		      char *newstr;
+ 
+-		      newstr = (char *) realloc (*strptr, strleng + n + 1);
++		      newstr = (char *) realloc (*strptr, strleng + n);
+ 		      if (newstr == NULL)
+ 			{
+ 			  if (flags & POSIX_MALLOC)
+@@ -3098,13 +3112,14 @@ digits_extended_fail:
+ 			{
+ 			  *strptr = newstr;
+ 			  str = newstr + strleng;
+-			  strsize = strleng + n + 1;
++			  strsize = strleng + n;
+ 			}
+ 		    }
+ 
+ 		  str = __mempcpy (str, buf, n);
+-#endif
++#else
+ 		  *str++ = '\0';
++#endif
+ 
+ 		  if ((flags & MALLOC) && str - *strptr != strsize)
+ 		    {
 diff --git a/stdlib/Makefile b/stdlib/Makefile
 index 1c4fa2382f..b655f0e5eb 100644
 --- a/stdlib/Makefile
@@ -13343,7 +14310,7 @@ index 862c13f811..821c0780a9 100644
  
  strong_alias (SV_NAME_D1 (log1p), SV_NAME_D1 (logp1))
 diff --git a/sysdeps/aarch64/fpu/pow_sve.c b/sysdeps/aarch64/fpu/pow_sve.c
-index 42d551ca92..becf1a8410 100644
+index 42d551ca92..a8a5bcbbcb 100644
 --- a/sysdeps/aarch64/fpu/pow_sve.c
 +++ b/sysdeps/aarch64/fpu/pow_sve.c
 @@ -31,8 +31,8 @@
@@ -13759,10 +14726,11 @@ index 42d551ca92..becf1a8410 100644
 -  svuint64_t vtopx1 = vtopx0;
    if (__glibc_unlikely (svptest_any (pg, xisneg)))
      {
-       /* Determine nature of y.  */
+-      /* Determine nature of y.  */
 -      yisnotint_xisneg = sv_isnotint (xisneg, y);
 -      svbool_t yisint_xisneg = sv_isint (xisneg, y);
-+      yint_or_xpos = sv_isint (xisneg, y);
++      /* Determine nature of y, preserving lanes where x isn't negative.  */
++      yint_or_xpos = svorn_z (pg, sv_isint (xisneg, y), xisneg);
        svbool_t yisodd_xisneg = sv_isodd (xisneg, y);
        /* ix set to abs(ix) if y is integer.  */
 -      vix = svand_m (yisint_xisneg, vix0, 0x7fffffffffffffff);
@@ -13827,7 +14795,7 @@ index 42d551ca92..becf1a8410 100644
    return vz;
  }
 diff --git a/sysdeps/aarch64/fpu/powf_sve.c b/sysdeps/aarch64/fpu/powf_sve.c
-index 29e9acb6fb..76f54b3522 100644
+index 29e9acb6fb..23ec4bd2f1 100644
 --- a/sysdeps/aarch64/fpu/powf_sve.c
 +++ b/sysdeps/aarch64/fpu/powf_sve.c
 @@ -26,7 +26,6 @@
@@ -14004,10 +14972,11 @@ index 29e9acb6fb..76f54b3522 100644
    svuint32_t vix = vix0;
    if (__glibc_unlikely (svptest_any (pg, xisneg)))
      {
-       /* Determine nature of y.  */
+-      /* Determine nature of y.  */
 -      yisnotint_xisneg = svisnotint (xisneg, y);
 -      svbool_t yisint_xisneg = svisint (xisneg, y);
-+      yint_or_xpos = svisint (xisneg, y);
++      /* Determine nature of y, preserving lanes where x isn't negative.  */
++      yint_or_xpos = svorn_z (pg, svisint (xisneg, y), xisneg);
        svbool_t yisodd_xisneg = svisodd (xisneg, y);
        /* ix set to abs(ix) if y is integer.  */
 -      vix = svand_m (yisint_xisneg, vix0, 0x7fffffff);
@@ -14427,7 +15396,7 @@ index f208d33896..e2d2e906bd 100644
 -
  #endif
 diff --git a/sysdeps/aarch64/fpu/sv_log1p_inline.h b/sysdeps/aarch64/fpu/sv_log1p_inline.h
-index 71f88e02de..c2b196f35b 100644
+index 71f88e02de..7d5175ef17 100644
 --- a/sysdeps/aarch64/fpu/sv_log1p_inline.h
 +++ b/sysdeps/aarch64/fpu/sv_log1p_inline.h
 @@ -21,11 +21,12 @@
@@ -14501,7 +15470,7 @@ index 71f88e02de..c2b196f35b 100644
    const struct sv_log1p_data *d = ptr_barrier (&sv_log1p_data);
    svfloat64_t m = svadd_x (pg, x, 1);
    svuint64_t mi = svreinterpret_u64 (m);
-@@ -79,7 +95,7 @@ sv_log1p_inline (svfloat64_t x, const svbool_t pg)
+@@ -79,31 +95,60 @@ sv_log1p_inline (svfloat64_t x, const svbool_t pg)
    svfloat64_t cm;
  
  #ifndef WANT_SV_LOG1P_K0_SHORTCUT
@@ -14510,7 +15479,17 @@ index 71f88e02de..c2b196f35b 100644
    "Cannot use sv_log1p_inline.h without specifying whether you need the k0 shortcut for greater accuracy close to 0"
  #elif WANT_SV_LOG1P_K0_SHORTCUT
    /* Shortcut if k is 0 - set correction term to 0 and f to x. The result is
-@@ -96,14 +112,46 @@ sv_log1p_inline (svfloat64_t x, const svbool_t pg)
+      that the approximation is solely the polynomial.  */
+   svbool_t knot0 = svcmpne (pg, k, 0);
+   cm = svdiv_z (knot0, c, m);
+-  if (__glibc_likely (!svptest_any (pg, knot0)))
+-    {
+-      f = svsel (knot0, f, x);
+-    }
++  f = svsel (knot0, f, x);
+ #else
+   /* No shortcut.  */
+   cm = svdiv_x (pg, c, m);
  #endif
  
    /* Approximate log1p(f) on the reduced input using a polynomial.  */
@@ -14791,6 +15770,31 @@ index 825c9754b3..d391a003d8 100644
 -		    vbslq_f64 (no_recip, d, n));
 +  return vdivq_f64 (n, d);
  }
+diff --git a/sysdeps/aarch64/fpu/tanf_sve.c b/sysdeps/aarch64/fpu/tanf_sve.c
+index 8bd5440271..9605e4a6ce 100644
+--- a/sysdeps/aarch64/fpu/tanf_sve.c
++++ b/sysdeps/aarch64/fpu/tanf_sve.c
+@@ -47,8 +47,10 @@ static const struct data
+ };
+ 
+ static svfloat32_t NOINLINE
+-special_case (svfloat32_t x, svfloat32_t y, svbool_t cmp)
++special_case (svfloat32_t x, svfloat32_t y, svbool_t cmp, svbool_t pred_alt)
+ {
++  svfloat32_t inv_y = svdivr_x (svptrue_b32 (), y, 1.0f);
++  y = svsel (pred_alt, inv_y, y);
+   return sv_call_f32 (tanf, x, y, cmp);
+ }
+ 
+@@ -107,7 +109,7 @@ svfloat32_t SV_NAME_F1 (tan) (svfloat32_t x, const svbool_t pg)
+   /* Determine whether input is too large to perform fast regression.  */
+   svbool_t cmp = svacge (pg, x, d->range_val);
+   if (__glibc_unlikely (svptest_any (pg, cmp)))
+-    return special_case (x, svdivr_x (pg, y, 1.0f), cmp);
++    return special_case (x, y, cmp, pred_alt);
+ 
+   svfloat32_t inv_y = svdivr_x (pg, y, 1.0f);
+   return svsel (pred_alt, inv_y, y);
 diff --git a/sysdeps/aarch64/fpu/tanh_sve.c b/sysdeps/aarch64/fpu/tanh_sve.c
 index 789cc6854f..5869419010 100644
 --- a/sysdeps/aarch64/fpu/tanh_sve.c
@@ -16940,6 +17944,19 @@ index 5e6cb07ce6..5cdb64f29b 100644
  endif
  
  ifneq (no,$(multi-arch))
+diff --git a/sysdeps/powerpc/dl-procinfo.h b/sysdeps/powerpc/dl-procinfo.h
+index 585ce41226..abbf1b1fd0 100644
+--- a/sysdeps/powerpc/dl-procinfo.h
++++ b/sysdeps/powerpc/dl-procinfo.h
+@@ -219,7 +219,7 @@ _dl_procinfo (unsigned int type, unsigned long int word)
+ 
+        /* We have to go through them all because the kernel added the
+ 	  AT_HWCAP4 features starting with the high bits.  */
+-       for (int i = 0; i <= _DL_HWCAP_SIZE; ++i)
++       for (int i = 0; i < _DL_HWCAP_SIZE; ++i)
+ 	 if (word & (1 << i))
+ 	   _dl_printf (" %s", _dl_hwcap_string (_DL_HWCAP4_OFFSET + i));
+        break;
 diff --git a/sysdeps/powerpc/powerpc64/le/power10/memchr.S b/sysdeps/powerpc/powerpc64/le/power10/memchr.S
 deleted file mode 100644
 index 96ad5a2e1d..0000000000
@@ -19201,6 +20218,34 @@ index 7c6d0805d7..bd6a089709 100644
  
  __BEGIN_DECLS
  
+diff --git a/sysdeps/unix/sysv/linux/sys/pidfd.h b/sysdeps/unix/sysv/linux/sys/pidfd.h
+index e6fc024f96..af4491721c 100644
+--- a/sysdeps/unix/sysv/linux/sys/pidfd.h
++++ b/sysdeps/unix/sysv/linux/sys/pidfd.h
+@@ -17,6 +17,7 @@
+    <https://www.gnu.org/licenses/>.  */
+ 
+ #ifndef _PIDFD_H
++#define _PIDFD_H 1
+ 
+ #include <fcntl.h>
+ #include <bits/types/siginfo_t.h>
+@@ -42,6 +43,8 @@
+ #define PIDFD_GET_USER_NAMESPACE              _IO(PIDFS_IOCTL_MAGIC, 9)
+ #define PIDFD_GET_UTS_NAMESPACE               _IO(PIDFS_IOCTL_MAGIC, 10)
+ 
++__BEGIN_DECLS
++
+ /* Returns a file descriptor that refers to the process PID.  The
+    close-on-exec is set on the file descriptor.  */
+ extern int pidfd_open (__pid_t __pid, unsigned int __flags) __THROW;
+@@ -63,4 +66,6 @@ extern int pidfd_send_signal (int __pidfd, int __sig, siginfo_t *__info,
+    or -1 in case of an error.  */
+ extern pid_t pidfd_getpid (int __fd) __THROW;
+ 
++__END_DECLS
++
+ #endif /* _PIDFD_H  */
 diff --git a/sysdeps/unix/sysv/linux/tst-mount.c b/sysdeps/unix/sysv/linux/tst-mount.c
 index 40913c7082..78a2772b2f 100644
 --- a/sysdeps/unix/sysv/linux/tst-mount.c

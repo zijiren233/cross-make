@@ -1,0 +1,26 @@
+Leave the compiler symbols of the libcc1 plugin undefined on Darwin
+
+libcc1plugin is loaded into cc1 and takes tree_code_type, register_callback
+and the other compiler symbols from it. GCC passes -Wl,-undefined,
+dynamic_lookup for that host since GCC 9.3; without it the linker of
+current Xcode versions stops with "Undefined symbols for architecture"
+when libcc1plugin.la is linked.
+
+--- a/libcc1/Makefile.in
++++ b/libcc1/Makefile.in
+@@ -280,7 +280,14 @@
+ 	-I $(srcdir)/../gcc/c -I $(srcdir)/../gcc/c-family \
+ 	-I $(srcdir)/../libcpp/include $(GMPINC)
+ 
+-AM_CXXFLAGS = $(WARN_FLAGS) $(WERROR) $(visibility)
++# The plugin resolves the symbols of the compiler when it is loaded into it.
++# The Darwin linker has to be told to leave them undefined.
++ifeq ($(filter darwin%,$(host_os)),)
++DARWIN_DYNAMIC_LOOKUP = 
++else
++DARWIN_DYNAMIC_LOOKUP = -Wl,-undefined,dynamic_lookup
++endif
++AM_CXXFLAGS = $(WARN_FLAGS) $(WERROR) $(visibility) $(DARWIN_DYNAMIC_LOOKUP)
+ # Can be simplified when libiberty becomes a normal convenience library.
+ libiberty_normal = ../libiberty/libiberty.a
+ libiberty_noasan = ../libiberty/noasan/libiberty.a

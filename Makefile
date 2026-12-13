@@ -4,22 +4,22 @@ COMPILER = gcc
 
 CONFIG_SUB_REV = a2287c3041a3
 CONFIG_GUESS_REV = a2287c3041a3
-LLVM_VER = 23.1.5
-GCC_VER = 15.2.0
+LLVM_VER = 23.1.6
+GCC_VER = 16.2.0
 MUSL_VER = 1.2.6
 GLIBC_VER = 2.42
-BINUTILS_VER = 2.45.1
+BINUTILS_VER = 2.47
 GMP_VER = 6.3.0
-MPC_VER = 1.3.1
+MPC_VER = 1.4.1
 MPFR_VER = 4.2.2
-ISL_VER = 0.27
-LINUX_VER = 6.12.79
+ISL_VER = 0.28
+LINUX_VER = 6.12.119
 MINGW_VER = v14.0.0
-FREEBSD_VER = 14.3
-NETBSD_VER = 10.2
-ZLIB_VER = 1.3.2
-ZSTD_VER = 1.5.7
-LIBXML2_VER = 2.15.1
+FREEBSD_VER = 14.5
+NETBSD_VER = 11.1
+ZLIB_VER = 1.4
+ZSTD_VER = 1.6.0
+LIBXML2_VER = 2.15.4
 CHINA =
 
 # curl --progress-bar -Lo <file> <url>
@@ -257,13 +257,13 @@ $(SOURCES)/config.guess: | $(SOURCES)
 # Define template for FreeBSD base.txz download rules
 # $(1) = architecture suffix (e.g., amd64, aarch64, powerpc64le)
 # $(2) = download path (e.g., amd64, arm64/aarch64, powerpc/powerpc64le)
-# EOL releases are removed from FREEBSD_SITE and only remain on ftp-archive.
+# EOL releases are removed from FREEBSD_SITE and only remain on archive.freebsd.org.
 define FREEBSD_DOWNLOAD_RULE
 $$(SOURCES)/freebsd-%-$(1).tar.xz: hashes/freebsd-%-$(1).tar.xz.sha1 | $$(SOURCES)
 	mkdir -p $$@.tmp
 	cd $$@.tmp && ok=0; for url in \
 		"$$(FREEBSD_SITE)/$(2)/$$*-RELEASE/base.txz" \
-		"https://ftp-archive.freebsd.org/pub/FreeBSD-Archive/old-releases/$(2)/$$*-RELEASE/base.txz"; do \
+		"https://archive.freebsd.org/old-releases/$(2)/$$*-RELEASE/base.txz"; do \
 		if $$(DL_CMD) $$(notdir $$@) "$$$$url" && touch $$(notdir $$@) && $$(SHA1_CMD) $$(CURDIR)/hashes/$$(notdir $$@).sha1; then ok=1; break; fi; \
 	done; [ "$$$$ok" = 1 ]
 	mv $$@.tmp/$$(notdir $$@) $$@
@@ -308,7 +308,8 @@ $$(ORIG_DIR)/netbsd-%-$(1).orig: $$(SOURCES)/netbsd-%-$(1)-base.tar.xz $$(SOURCE
 	mv $$@.tmp $$@
 endef
 
-# NetBSD download rule for .tgz format (i386 uses this)
+# NetBSD download rule for .tgz format
+# Used by i386, evbppc and evbmips-mipsel, and by sparc64 from NetBSD 11 on
 # $(1) = architecture suffix (e.g., i386)
 # $(2) = download path (e.g., i386)
 define NETBSD_DOWNLOAD_RULE_TGZ
@@ -344,6 +345,7 @@ $(eval $(call NETBSD_DOWNLOAD_RULE_TGZ,evbmips-mipsel,evbmips-mipsel))
 $(eval $(call NETBSD_DOWNLOAD_RULE_TGZ,evbppc,evbppc))
 $(eval $(call NETBSD_DOWNLOAD_RULE_TGZ,i386,i386))
 $(eval $(call NETBSD_DOWNLOAD_RULE,sparc64,sparc64))
+$(eval $(call NETBSD_DOWNLOAD_RULE_TGZ,sparc64,sparc64))
 
 $(SOURCES)/%: hashes/%.sha1 | $(SOURCES)
 	mkdir -p $@.tmp

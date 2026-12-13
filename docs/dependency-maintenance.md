@@ -1,0 +1,863 @@
+# Dependency maintenance
+
+This is the working procedure for the periodic maintenance of this tree: bringing the carried versions up to date, adding new versions, taking fixes from other projects, closing serious CVEs in the older libc versions, and proving the result with builds. The method in one sentence: look at what distributions and cross-build projects carry, port little, and build a few well chosen targets.
+
+Use it for a periodic pass, when a component publishes a release, or when a carried version stops building. It assumes that you have used the build system (see the README) and know the layout of the repository. Paths are relative to the top of the tree.
+
+## Contents
+
+1. [Scope and deliverables](#1-scope-and-deliverables)
+2. [Rules](#2-rules)
+3. [Workflow](#3-workflow)
+4. [How to reference](#4-how-to-reference)
+5. [What to reference](#5-what-to-reference)
+6. [Component notes](#6-component-notes)
+7. [Background: where things live and how the build uses them](#7-background-where-things-live-and-how-the-build-uses-them)
+8. [Troubleshooting](#8-troubleshooting)
+
+## 1. Scope and deliverables
+
+In scope:
+
+- the version variables of the Makefile and of `scripts/targets.yaml`;
+- the archives in `hashes/`;
+- the patch directories in `patches/`;
+- `scripts/update-glibc-patches.sh` and `scripts/update-glibc-217-centos.sh`;
+- the settings of `litecross/Makefile.gcc` and of the workflows that a version change forces.
+
+Deliverables:
+
+- commits on a branch of a worktree, one change per commit (section 3.11);
+- a report in four parts: what changed, the decisions with their reasons (including what was deliberately not done), one line per build, and the limits of the verification;
+- no scratch inside the repository.
+
+Out of scope is everything that changes neither a version, nor a patch, nor a build setting that a version change requires: feature work, refactoring of the build system, studies of the patch mechanism, and fixes from the upstream history that no reference project carries. They get their own changes. The forks of osxcross and cctools-port, which build the Darwin toolchains, are covered by `MAINTENANCE.md` in the osxcross fork.
+
+## 2. Rules
+
+Each rule is followed by its reason.
+
+1. **Old versions are part of the product.** Users select versions through the environment, through a target entry, or through a target ID that names the glibc version. A version that is not the default still has to build. When a component moves on, the hash files and the patch directory of the old version stay.
+2. **Port little.** Port a fix on your own initiative only when it repairs a build failure, produces wrong code that users hit, or closes a high or critical CVE (CVSS 7.0 and above). Everything else waits for the next release. Alpine works this way.
+3. **A clean apply proves nothing.** Take a reference patch when the failure was reproduced, or when the defect was read in the code and the fix follows from it.
+4. **Compare with distributions and cross-build projects, not with upstream history.** Their patch sets are filtered by what packaged builds needed. If none of them carries a fix, this tree does not need it.
+5. **A release or a release-branch tracker beats single backports.** When a component has collected many fixes, move to the next release or refresh the tracker.
+6. **Leave the musl patch sets alone.** They were selected from Alpine over the years; porting more of them wholesale risks interface changes between versions.
+7. **Settle the rule for porting before the survey.** A rule changed midway reopens the decisions already made. Write it down with examples on both sides and have it agreed before the first reference patch is read.
+8. **Two levels of verification.** An official fix that applies cleanly needs the apply test only. Anything written or adapted here needs a build.
+9. **Follow the house conventions.** `scripts/build.sh` and the workflows define how a target is built; the git history defines the style of code, patch headers and commit messages.
+10. **Commit with the configured identity, without trailers.** No local paths, account names or machine names in commits and patches. Do not push before the result has been reviewed.
+
+## 3. Workflow
+
+The table is the whole pass. The sections below have the details, and each ends with what marks it as done.
+
+| Step | What you do | What you have at the end |
+|---|---|---|
+| [3.1](#31-prepare) | worktree, tools, free disk, the rule for porting | a clean branch |
+| [3.2](#32-inventory) | list carried and published versions | the versions to bump or add |
+| [3.3](#33-refresh-the-trackers) | refresh the glibc and binutils trackers | commits `chore: bump … patches` |
+| [3.4](#34-survey-the-reference-projects) | apply-test the patches of the reference projects | the candidate table |
+| [3.5](#35-check-the-tree-against-itself) | compare our patch directories version against version, lint | the list of lost or broken patches |
+| [3.6](#36-bump-and-add-versions) | archives, hashes, patch directories, every place that names a version | commits `feat:` and `chore: bump …` |
+| [3.7](#37-port-patches) | write and verify the patches worth carrying | commits `fix: backport …` |
+| [3.8](#38-triage-cves) | two passes over the old glibc versions | commits `fix: backport … (CVE-…)` |
+| [3.9](#39-regenerate-the-glibc-217-aggregate) | regenerate the aggregate if the c7 branch moved | one commit |
+| [3.10](#310-verify) | lint, `flow`, builds | `rc=0` for every build |
+| [3.11](#311-commit-and-report) | commits, cleanup, report | the report |
+
+### 3.1 Prepare
+
+```sh
+git worktree add -b chore/deps-audit-<year>-<month> <path> HEAD
+cd <path>
+git status --short          # must print nothing
+```
+
+The main checkout stays on its branch and stays clean.
+
+Check before you start:
+
+- GNU make and GNU patch (`gmake`, `gpatch` on macOS), Python 3, `curl`, `git`, `rpm2cpio` for section 3.9.
+- Free disk space. One build takes about ten gigabytes; the apply tests of section 3.4 extract every tarball once.
+- On macOS, a case-sensitive volume for the work directories. glibc 2.39 and later cannot be patched on a case-insensitive filesystem (section 8).
+- The host prerequisites of the builds are the package lists of the Linux and macOS jobs in `.github/workflows/single-target.yml`.
+
+Done when `git status --short` prints nothing in both checkouts and the rule for porting is written down.
+
+### 3.2 Inventory
+
+The hash files are the truth about what the tree can download:
+
+```sh
+ls hashes | grep '^gcc-' | sed -E 's/^gcc-//; s/\.tar\.(xz|bz2|gz)\.sha1$//' | sort -V
+sed -n '/^defaults:/,/^targets:/p' scripts/targets.yaml
+grep -nE '^[A-Z_]+_VER = ' Makefile
+ls patches
+```
+
+Compare with what each component publishes (section 5.1). Note the archive format of a new version when you note the version: GCC, mpfr, mpc, binutils and the NetBSD sets changed formats between versions. Not every component moves.
+
+Check that the Makefile and `targets.yaml` agree on the defaults; they have drifted before.
+
+Done when you have three lists: versions to bump, versions to add, and components that are current.
+
+### 3.3 Refresh the trackers
+
+The trackers are official fixes, generated, and need the apply test only (rule 8):
+
+```sh
+scripts/update-glibc-patches.sh                      # all versions, or: 2.31 2.44
+```
+
+The glibc script clones the upstream and the Debian repositories and writes `git-updates.patch` and the `debian-*` files for each version. For versions whose branch is frozen the output is byte-identical, so the commit shows what moved. It imports only `any/submitted-*.patch` and `any/git-*.patch` from Debian, not `.diff` files and not the security branches; those are read by hand in section 3.8. Commit as `chore: bump glibc patches`.
+
+The binutils tracker is made by hand, in a clone of binutils that has the tag and the branch:
+
+```sh
+git diff binutils-2_47 origin/binutils-2_47-branch > <tree>/patches/binutils-2.47/git-updates.patch
+```
+
+It is dropped when the next release is out.
+
+After the refresh, run `flow` (section 4.4) on the affected directories: a tracker can make a standalone patch redundant, which then shows as `Reversed (or previously applied) detected`.
+
+### 3.4 Survey the reference projects
+
+1. Fetch the patch directories of the reference projects (section 4.3).
+2. For each component version, apply-test every reference patch on a tree that carries our patches (section 4.4).
+3. Classify each result and fill the candidate table (sections 4.5 and 4.6).
+
+Run the comparison over the versions users can select, not only over the default: CI builds the default only, and that is where the old defects sit.
+
+Done when the candidate table has a decision for every row.
+
+### 3.5 Check the tree against itself
+
+Patches get lost when a directory is copied to a new version and sorted by hand. Compare each patch directory with its neighbours in both directions: nothing lost towards the older versions, nothing kept that the release contains.
+
+Then run the two lint checks of section 3.10 over all patch files. No CI job runs them, so defects in patch sets that CI never builds stay unseen.
+
+Done when the lint prints `0 with findings` and the lost patches are back.
+
+### 3.6 Bump and add versions
+
+1. Download the new archive and verify it against the publisher's signature or digest (section 6.1).
+2. Add `hashes/<archive>.sha1` with the line `<sha1>  <archive>`. Leave the hash files of the old versions in place. For the BSD sets, add every architecture.
+3. Prepare `patches/<component>-<version>/` from the nearest version (section 6.2).
+4. Change the version everywhere it is written. There are more places than one expects:
+   - the default in the Makefile;
+   - the `defaults:` block of `scripts/targets.yaml`;
+   - the pins of individual targets in `targets.yaml` (`GCC_VER`, `GLIBC_VER`, `NETBSD_VER`, `FREEBSD_VER`), decided one by one;
+   - version lists in scripts, such as `GLIBC_VERSIONS`;
+   - rules that depend on the version or the archive format: the download rule of a NetBSD set that changed format, the zlib rule that reads the version from the archive name;
+   - the `ID` entries of a new glibc version in `targets.yaml`.
+
+   The pins of the targets are the lines that get missed.
+5. Check that the build can resolve the new version:
+
+   ```sh
+   scripts/sources.sh list            # every printed archive must have a hash file
+   scripts/sources.sh list -T <id>    # for the targets that use the component
+   scripts/sources.sh cache-key       # note the new key
+   gmake -n TARGET=x86_64-linux-musl SOURCES=$PWD/sources $PWD/gcc-16.2.0.orig
+   ```
+
+   The `.orig` rules are anchored at an absolute path, so the target must be absolute.
+6. Lint and `flow` over the new patch directory, for every kind of target it serves.
+7. Build in a fresh build directory (section 3.10). A build directory keeps its `config.mak` with the versions it was configured with, and its `src_*` symlinks point at the old sources.
+8. Commit: `feat: bump <component> to <version>` or `chore: bump <component> version`, with what was built.
+
+glibc has its own step 3: add the version to `GLIBC_VERSIONS` in `scripts/update-glibc-patches.sh`, run the script with the version as its argument, then sort the other files of the previous version with `try` on a tree that has the new tracker. Keep `i386-fix-rtld_hidden_def-without-HAVE_GCC_IFUNC.diff` on every version from 2.38 on: the tracker itself creates the file with the unfixed macros, and the fix has not reached any release branch.
+
+### 3.7 Port patches
+
+Before writing anything, apply rule 2. Then take the patch from the project that maintains the same version, in this order: the upstream fix commit (the code part only), the Debian or Fedora branch for the version, then the nearest other version.
+
+Header of a patch written here: a title line, a blank line, a short explanation of the failure, a blank line, and the source. The source line is `Backported from: <commit>[, <commit>...]` for a CVE backport and `Patch-Source: <url>` for other upstream fixes. A patch taken unchanged keeps the header of its source; an Alpine patch keeps its text and gets a line with the aports commit.
+
+```text
+Include isl/val.h in the graphite header
+
+GCC 6 includes isl/val_gmp.h for the declarations of the isl_val
+functions. Current isl releases declare only the mpz conversion functions
+in that header, so the compiler stops with 'isl_val_free' was not declared
+in this scope in graphite-isl-ast-to-gimple.c.
+
+--- a/gcc/graphite.h
++++ b/gcc/graphite.h
+...
+```
+
+Rules for the file:
+
+- Next number of the directory and a short description. Keep the extension of the series; CVE backports in the glibc directories are named `z-CVE-<id>-<description>.patch`.
+- The suffix `-musl.diff` or `-mingw.diff` when the change must not reach the other kinds of targets (section 7.3).
+- The library part only. Tests, manual pages and NEWS entries stay out unless the tree builds them.
+- A trailing newline, and hunk headers produced by `diff -u`, never counted by hand. A wrong count is tolerated by some `patch` versions and rejected by the one in the CI image.
+- A note in the header when the patch was adapted from another version.
+- Commit ids that exist upstream. Check each one against a clone before committing.
+
+Read the patch once more as code before you commit it.
+
+Verify: `flow` passes for every kind of target and on every version the file is added to; the added lines are in the patched tree; the target that failed builds. Commit as `fix: backport <what> to <where>`.
+
+### 3.8 Triage CVEs
+
+glibc 2.17 to 2.44 are carried, and the release branches stop receiving fixes after about two years. Close the high and critical CVEs (CVSS 7.0 and above); medium and lower stay open on purpose.
+
+Sources: the `advisories/` directory of glibc (fix commits), NVD (scores), the Debian glibc suite branches and the Ubuntu glibc package (backports written for old code). Section 5.2 has the addresses.
+
+What the tree already carries, one line per CVE:
+
+```sh
+ls patches/glibc-*/z-CVE-* | sed -E 's|patches/glibc-([0-9.]+)/z-(CVE-[0-9]+-[0-9]+).*|\2 \1|' | sort | awk '{v[$1]=v[$1]" "$2} END {for (c in v) print c":"v[c]}' | sort -t- -k2,2n -k3,3n
+```
+
+Run two passes; each finds what the other misses:
+
+1. **Driven by the distributions.** For every carried version, apply-test the CVE patch series of the matching Debian and Ubuntu branch, in series order, on a tree that carries our patches. Try the series of our own version first, then the nearest lower release, then the nearest higher. Record per version what applies strictly and what applies with fuzz.
+2. **Driven by the advisories.** For every advisory, apply-test each fix commit forward and in reverse, file by file, on the fully patched tree of every version. Forward success means missing; reverse success means present.
+
+Cover all years and start with the version that has no release branch, 2.17: the advisories exist since 2023 only, and for the oldest versions the series of the distributions match no longer.
+
+For one CVE:
+
+1. Get the fix commits from the advisory, or from the Debian or Ubuntu patch when there is no advisory. Advisories can be rejected; check `Rejected-Date`.
+2. Is the carried version in the vulnerable range?
+3. Is the fix on the release branch? Then the tracker has it and `try` answers `have`.
+4. If not, take the code part of the fix or the distribution's patch, adapt it to the older code, and write it as `z-CVE-<id>-<description>.patch` into every vulnerable version.
+5. Verify as in section 3.7 and build one affected version.
+
+A reference clone of glibc helps with steps 2 to 4. In a partial clone, set `GIT_NO_LAZY_FETCH=1` when you only ask whether a commit exists.
+
+What to expect:
+
+- Some fixes consist of several commits or need a companion change that the advisory does not name. Compare the added lines with the tree.
+- 2.17 needs real adaptation. Its code is from 2012, and Red Hat backported many later fixes into it: decide by the code and the aggregate, not by the version number of the advisory.
+- Fixes that touch only `nscd/` are of no interest; nscd is not built.
+- A tree that carries the same fix in another form shows `fail`. Compare the code, not the status.
+- CentOS Stream is no patch source: its history is one linear series.
+
+The same two passes work for the libstdc++ CVEs of GCC and for binutils.
+
+### 3.9 Regenerate the glibc 2.17 aggregate
+
+glibc 2.17 has no release branch. Its fixes come from Red Hat: the c7 branch of the glibc package repository in the CentOS archives holds close to a thousand patches against a custom 2.17 source. `scripts/update-glibc-217-centos.sh` applies all of them and writes the result as one patch, `patches/glibc-2.17/centos7-all.patch`. The `z-*` files of the directory are written here and apply on top of it.
+
+Run the script when the c7 branch has moved. It needs `rpm2cpio`. Then:
+
+1. It reports how many patches it applied and `Failed: 0`. A failure means the spec changed its patch list.
+2. The new aggregate differs from the old one only where the spec changed. Compare the two file by file, not line by line. The script below splits at `diff --git` lines:
+
+   ```python
+   #!/usr/bin/env python3
+   # Compare two aggregate patches file by file.
+   import difflib
+   import sys
+
+   def sections(path):
+       out, key, cur = {}, None, []
+       for line in open(path, encoding="latin-1"):
+           if line.startswith("diff --git "):
+               if key:
+                   out[key] = cur
+               key, cur = line.split(" b/")[-1].strip(), []
+           elif key:
+               cur.append(line)
+       if key:
+           out[key] = cur
+       return out
+
+   old, new = (sections(p) for p in sys.argv[1:3])
+   print("files: %d old, %d new" % (len(old), len(new)))
+   for name, keys in (("only old", set(old) - set(new)), ("only new", set(new) - set(old))):
+       for k in sorted(keys):
+           print("%-9s %s" % (name, k))
+   for k in sorted(set(old) & set(new)):
+       a = [l for l in old[k] if not l.startswith("index ")]
+       b = [l for l in new[k] if not l.startswith("index ")]
+       if a != b:
+           n = sum(1 for l in difflib.unified_diff(a, b, n=0, lineterm="")
+                   if l[:1] in "+-" and l[:3] not in ("+++", "---"))
+           print("differs   %-40s %d lines" % (k, n))
+   ```
+
+3. The standalone patches still apply. The script prints `WARNING: <file> is now part of centos7-all.patch, remove it` for one that the aggregate now carries; delete that file.
+4. `flow glibc-2.17 <sources-dir> gnu` passes and `x86_64-linux-gnu-2.17` builds.
+
+The spec applies eleven patches in the form `%patch -P NNN` in addition to the usual `%patchNNN`; the script parses both.
+
+### 3.10 Verify
+
+**Lint.** Two checks over every patch file, before the first build:
+
+```sh
+for f in patches/*/*; do [ -n "$(tail -c1 "$f")" ] && echo "$f"; done
+python3 -I lint.py patches/*/*
+```
+
+```python
+#!/usr/bin/env python3
+# Report patch files that do not end with a newline, and hunks that have
+# fewer lines than their header announces. Unified diffs only.
+# usage: lint.py <patch-file>...
+import re
+import sys
+
+HEAD = re.compile(rb"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+def problems(path):
+    data = open(path, "rb").read()
+    out = [] if data.endswith(b"\n") else ["no newline at the end"]
+    lines = data.split(b"\n")
+    if lines[-1] == b"":
+        lines.pop()
+    i = 0
+    while i < len(lines):
+        m = HEAD.match(lines[i])
+        if not m:
+            i += 1
+            continue
+        old, new = int(m.group(2) or 1), int(m.group(4) or 1)
+        first = i
+        i += 1
+        while i < len(lines) and (old or new):
+            c = lines[i][:1]
+            if c in (b" ", b""):
+                old -= 1
+                new -= 1
+            elif c == b"-":
+                old -= 1
+            elif c == b"+":
+                new -= 1
+            else:
+                break
+            i += 1
+        if old or new:
+            out.append("hunk at line %d has fewer lines than its header" % (first + 1))
+    return out
+
+
+bad = 0
+for path in sys.argv[1:]:
+    notes = problems(path)
+    if notes:
+        bad += 1
+        print("%s: %s" % (path, "; ".join(notes)))
+print("%d files, %d with findings" % (len(sys.argv) - 1, bad))
+sys.exit(1 if bad else 0)
+```
+
+**Apply test.** `flow` (section 4.4) over every changed patch directory, for every kind of target it serves: `rc=0`, and the same files under `with fuzz` as before the change. Run `flow` over the untouched directories at the start of the pass and keep that output as the baseline. A directory whose archive is no longer published cannot be tested; `binutils-397a64b3` is one.
+
+**Builds.** Build what the change can reach, and nothing more: a few key targets, plus one complete GCC build and one complete clang build, never all combinations of target and host. A toolchain takes about twenty minutes on one machine; the full matrix would take more than a week and is built by CI only.
+
+| Change | Build |
+|---|---|
+| GCC, its in-tree libraries, a shared GCC patch | default GCC on one musl and one glibc target; the newest GCC; the oldest GCC that still builds (section 6.3) |
+| glibc version, glibc patches | one `-<version>` ID for the version; `x86_64-linux-gnu-2.17` when the aggregate changed |
+| NetBSD | all six NetBSD targets: the sysroot handling differs per architecture |
+| FreeBSD, mingw-w64 | one target of the family |
+| musl | one musl target |
+| LLVM, zlib, zstd, libxml2 | the clang toolchain (`-T clang`) |
+
+The command line is the one CI uses, without `-a` (no release archive) and with a job count:
+
+```sh
+scripts/sources.sh download -S sources -T x86_64-linux-musl
+scripts/build.sh -LDP -c gcc-16 -x g++-16 -S sources -R orig -o dist -j 5 -T x86_64-linux-musl
+```
+
+`-c` and `-x` select the host compiler (needed on macOS). To build with another version of a component, set the variable in the environment; a `GCC_VER` of the target entry of `targets.yaml` wins over the environment:
+
+```sh
+GCC_VER=15.3.0 scripts/build.sh -LDP -c gcc-16 -x g++-16 -S sources -R orig -o dist -j 5 -T x86_64-linux-gnu
+```
+
+A build passes when `build.sh` prints `build cross <target> success` and `gcc smoke OK`; the clang toolchain prints `build clang toolchain success` after its link tests. Read the log for `error:` lines even then, and compare them with the log of a build that is known to be good. On macOS, check the host executables with `vtool -show-build` for `minos` and `otool -L` for dynamic libraries outside the system.
+
+Rules for running several builds:
+
+- Never let two builds download into the same empty sources directory. The download rules work in `<archive>.tmp` directories, and two makes that want the same archive collide (`SOURCES FAILED`).
+- Do not touch the archives of a sources directory while a build uses it; make extracts an archive again whenever its time stamp is newer than the patched tree, and the failures look like broken patches.
+- Check the free space before every build, and run verification and builds one after the other when they share a disk.
+- One work directory per run, and a bounded number of parallel jobs.
+- Judge a run by its own log, not by a status file that an earlier run of the same name left behind.
+
+State the limits in the report. A build proves that the toolchain compiles and links a hello world for the target, on the host it ran on. The native toolchains and the Canadian cross builds are outside what a local pass can see, and so is every other host.
+
+### 3.11 Commit and report
+
+One bump per commit, one kind of fix per commit, build changes apart from patches. The subjects of the history:
+
+- `chore: bump <component> patches` for a tracker refresh;
+- `feat: update <component> to <version>`, `feat: bump <component> to <version>` and `chore: bump <component> version` for version changes;
+- `fix: backport <what> to <where>` for ports;
+- `fix: drop <patch>, <why>` for removals.
+
+The body says why, and what was built. Example:
+
+```text
+fix: include isl/val.h in the graphite header of gcc 6.5.0
+
+gcc takes the isl_val and isl_multi_val declarations from isl/val_gmp.h,
+which current isl releases no longer provide, so the build stopped with
+"isl_val_free was not declared in this scope" in
+graphite-isl-ast-to-gimple.c. This happened with the previous isl 0.27
+as well.
+
+x86_64-linux-musl builds with GCC 6.5.0.
+```
+
+Two checks before you hand the branch over; the first must print one line, the second none:
+
+```sh
+git log --format='%an <%ae>' <base>..HEAD | sort -u
+git log <base>..HEAD | grep -i -E 'co-authored|signed-off|generated|assisted|/Users/|/home/'
+```
+
+Git habits:
+
+- Before rewriting a branch, keep the old head under a ref (`git update-ref refs/backup/before-trim HEAD`), then rebuild with cherry-picks.
+- `git commit --amend` takes whatever else is staged.
+- `git diff --no-index` exits with 1 when the two trees differ, which ends a script that runs with `set -e`. `git archive` leaves out the files that `.gitignore` names, `config.mak` among them.
+
+Delete the build directories, the downloaded sources and the scratch files at the end.
+
+The report has four parts: what changed, the decisions with their reasons (including what was deliberately not done), one line per build, and the limits of the verification.
+
+## 4. How to reference
+
+### 4.1 What a reference is for
+
+A reference is a project that builds or packages the same component for the same kind of user. It answers one question: is there a fix that it carries and this tree lacks? What changed upstream is a different question, and too large to read; the trackers of section 3.3 take care of the release branches.
+
+### 4.2 Which reference for which question
+
+| Tier | Projects | Use |
+|---|---|---|
+| 1 | Alpine `aports`, crosstool-NG, Buildroot, OpenWrt, llvm-mingw, the Homebrew cross toolchains for macOS, OpenEmbedded Core | They build the same kind of thing. They decide what a small, working set of patches looks like, and they set the defaults worth comparing with ours. |
+| 2 | MSYS2 `MINGW-packages`, Gentoo, Fedora dist-git, Arch Linux packaging, Debian (`gcc`, `binutils`, `glibc`), the Ubuntu glibc package, the original musl-cross-make | They maintain the same versions. They supply patches written for the version, and the CVE backports. |
+| 3 | nixpkgs, Wolfi, CentOS Stream glibc | Versions only. CentOS Stream glibc is no patch source. |
+
+Expect a few URLs to fail each time: repositories move or close (the xPack GCC and binutils repositories are gone), and hosts answer scripted requests with 401, 404 or 418. Keep the list of URLs in a file, log every clone, and work with what arrives.
+
+### 4.3 Fetch
+
+A sparse, shallow clone keeps the cost low even for nixpkgs or Gentoo:
+
+```sh
+git clone --depth 1 --filter=blob:none --sparse <url> <dir>
+git -C <dir> sparse-checkout set --cone <path> [<path> ...]
+git clone --depth 1 -b bookworm-security https://salsa.debian.org/glibc-team/glibc.git <dir>
+```
+
+Where the patches are kept:
+
+| Project | Repository | Patches |
+|---|---|---|
+| Alpine | `alpinelinux/aports` | `main/<package>/*.patch`, listed in the `APKBUILD` |
+| crosstool-NG | `crosstool-ng/crosstool-ng` | `patches/<component>/<version>/`; versions under `packages/` |
+| Buildroot | `buildroot/buildroot` | `package/<component>/` |
+| OpenWrt | `openwrt/openwrt` | `toolchain/<component>/patches/` |
+| OpenEmbedded Core | `openembedded-core` | `meta/recipes-*/.../*.patch` |
+| MSYS2 | `msys2/MINGW-packages` | `mingw-w64-<component>/<name>.patch` |
+| Gentoo | `gentoo/gentoo` and `gentoo/gcc-patches` | one directory per GCC version in `gcc-patches` |
+| Fedora | `src.fedoraproject.org/rpms/<package>` | one `*.patch` per fix, listed in the spec file |
+| Arch | `gitlab.archlinux.org/archlinux/packaging/packages/<package>` | PKGBUILD and patches |
+| Debian GCC | `toolchain-team/gcc` on salsa | `debian/patches/` on branch `gcc-<N>-debian` (16 is on `master`); the release-branch fixes are collected in `git-updates.diff` |
+| Debian binutils | `toolchain-team/binutils` | `debian/patches/` on branch `binutils-<version>` |
+| Debian glibc | `glibc-team/glibc` | `debian/patches/` on the suite branches (`bookworm-security`, ...) |
+| Ubuntu glibc | the glibc package on Launchpad | `debian/patches/` on `ubuntu/<suite>-security` and `-updates` |
+| musl-cross-make | `richfelker/musl-cross-make` | `patches/`, `litecross/` |
+
+### 4.4 Test a reference patch
+
+Build a tree that carries our patches, the way the Makefile does, then apply-test the reference patch on it. The two functions below do that. Run them from the top of the tree with bash; they need GNU `patch`. On macOS, set `FLOW_ROOT` to a directory on a case-sensitive volume.
+
+```sh
+# Apply a patch directory the way the Makefile does: every file in name
+# order, minus the files the target kind excludes, as one run of patch -p1.
+# Leaves the patched tree in $FLOW_WORK/src for further apply-tests.
+# Do not pipe the output, or the tree variable is lost.
+flow() { # flow <component-version> <sources-dir> [musl|gnu|mingw|freebsd|netbsd]
+  local set=$1 src=$2 flavour=${3:-gnu} skip archive rc
+  case $flavour in
+    musl)    skip='-mingw\.diff$|-gnu\.diff$|-freebsd\.diff$|-netbsd\.diff$|-nonmusl\.diff$' ;;
+    mingw)   skip='-musl\.diff$|-gnu\.diff$|-freebsd\.diff$|-netbsd\.diff$|-nonmingw\.diff$' ;;
+    freebsd) skip='-mingw\.diff$|-gnu\.diff$|-musl\.diff$|-netbsd\.diff$|-nofreebsd\.diff$' ;;
+    netbsd)  skip='-mingw\.diff$|-gnu\.diff$|-musl\.diff$|-freebsd\.diff$|-nonetbsd\.diff$' ;;
+    *)       skip='-mingw\.diff$|-musl\.diff$|-freebsd\.diff$|-netbsd\.diff$|-nongnu\.diff$' ;;
+  esac
+  [ -d "patches/$set" ] || { echo "$set: no such patch directory"; return 2; }
+  archive=$(ls "$src/$set".tar.xz "$src/$set".tar.gz "$src/$set".tar.bz2 2>/dev/null | head -1)
+  [ -n "$archive" ] || { echo "$set: no archive in $src"; return 2; }
+  FLOW_WORK=$(mktemp -d "${FLOW_ROOT:-/tmp}/flow.XXXXXX")
+  mkdir "$FLOW_WORK/src"
+  tar -xf "$archive" -C "$FLOW_WORK/src" --strip-components=1
+  ls "patches/$set" | LC_ALL=C sort | grep -Ev -e "$skip" |
+    while read -r p; do cat "patches/$set/$p"; done > "$FLOW_WORK/all.patch"
+  (cd "$FLOW_WORK/src" && patch -p1 --no-backup-if-mismatch < "$FLOW_WORK/all.patch") > "$FLOW_WORK/apply.log" 2>&1
+  rc=$?
+  echo "$set ($flavour): rc=$rc, $(grep -c 'patching file' "$FLOW_WORK/apply.log") files patched, $(grep -c 'with fuzz' "$FLOW_WORK/apply.log") hunks with fuzz"
+  awk '/^(patching file|The next patch would create the file )/{f=$NF; sub(/,$/,"",f)}
+       /with fuzz|FAILED|Reversed|not a regular file|malformed|unexpectedly ends|can.t find file/{print "  " f ": " $0}' "$FLOW_WORK/apply.log" | head -30
+  return $rc
+}
+
+# Status of a reference patch on the last flow tree. Tries -p1 first and
+# falls back to -p0 for a patch whose paths already start at the top of the
+# component.
+try() { # try <patch-file>
+  local p=$1 t=$FLOW_WORK/src level
+  for level in 1 0; do
+    if   patch -d "$t" -p$level -R -s --dry-run -F0 <"$p" >/dev/null 2>&1; then echo "have (-p$level)";  return; fi
+    if   patch -d "$t" -p$level    -s --dry-run -F0 <"$p" >/dev/null 2>&1; then echo "ok (-p$level)";    return; fi
+    if   patch -d "$t" -p$level    -s --dry-run -F2 <"$p" >/dev/null 2>&1; then echo "fuzz (-p$level)";  return; fi
+  done
+  echo "fail"
+}
+```
+
+Save the two functions in a file outside the tree and load it:
+
+```sh
+. <path-to>/flow.sh
+flow musl-1.2.6 <sources-dir> musl
+try <reference-repo>/main/musl/0001-some-fix.patch
+rm -rf "$FLOW_WORK"
+```
+
+The archive lookup names the three extensions on purpose: a sources directory also collects leftovers such as `<archive>.tar.gz.d`.
+
+### 4.5 Read the status
+
+`try` prints the status and the strip level that worked, `have (-p1)` or `ok (-p0)`.
+
+| Status | Meaning | Action |
+|---|---|---|
+| `have` | the reverse applies cleanly: the change is in the tree | nothing |
+| `ok` | applies cleanly: the tree does not have it in this form | read it, then apply rule 2 |
+| `fuzz` | applies with fuzz: same change, older or newer context | as `ok`; adapt if you take it |
+| `fail` | the hunks do not fit: different code, usually another version | ignore, unless it is a CVE fix |
+
+What the status does not tell you:
+
+- `ok` does not prove that the change is missing. `1002-elf.h-add-typedefs-for-Elf-_Relr.diff` of musl 1.2.4 still applies to a patched 1.2.6 tree that has the two typedefs. Read the code before you take anything.
+- `have` is meaningless for a patch that only deletes lines: its reverse applies whether or not the deletion was made. An insertion that is already present often reports `fuzz`.
+- A reference patch that touches files this tree does not build is of no interest: the Ada, D and Go front ends, gold, gdb, nscd, the Hurd, the sanitizers.
+- Distribution policy is not a fix, and it is the most common wrong pick: page size and alignment choices, fortify and format-security defaults, poisoned system directories, reproducible-build changes, packaging helpers, options that only make sense with the rest of that distribution's configuration.
+
+### 4.6 Record the decisions
+
+One table for the whole pass, one row per candidate:
+
+| Column | Content |
+|---|---|
+| Component and version | where it would go |
+| Project | where the patch comes from, with the path |
+| Status | `have`, `ok`, `fuzz`, `fail` |
+| Defect | what breaks, in one line |
+| Evidence | reproduced with ..., or read in `<file>` |
+| Decision | port, skip, already covered, next release |
+| Commit | once done |
+
+The table is the evidence for the report and spares the next pass the same reading. Rows without evidence stay rows without a port (rule 3).
+
+## 5. What to reference
+
+### 5.1 Components
+
+| Component | Releases | Take from the references |
+|---|---|---|
+| GCC | `https://ftp.gnu.org/gnu/gcc/` | Alpine `main/gcc` for what a minimal set looks like and for the patches dropped at an upgrade; Debian `gcc-<N>-debian` and Fedora for libstdc++ fixes and backports of the same version; OpenEmbedded Core for CVE backports; crosstool-NG for cross-build fixes of old versions; MSYS2 for the mingw-only fixes; the original musl-cross-make for changes to the build system |
+| binutils | `https://ftp.gnu.org/gnu/binutils/`, branches on sourceware | the release-branch tracker; Debian branches for crashes in old versions; crosstool-NG for the DWARF fix in 2.35; OpenEmbedded Core for CVE backports; MSYS2 for the mingw-only `ld` fixes |
+| glibc | `https://ftp.gnu.org/gnu/glibc/`, branches on sourceware | the release-branch tracker; the advisories; Debian and Ubuntu for CVE backports and fixes to old versions; for 2.17 the CentOS 7 patch stack |
+| musl | `https://musl.libc.org/` | Alpine `main/musl`, and only what Alpine carries (rule 6) |
+| mingw-w64 | `https://sourceforge.net/projects/mingw-w64/` | llvm-mingw for the configuration; MSYS2 and Fedora `mingw-*` for patches |
+| Linux | `https://cdn.kernel.org/pub/linux/kernel/` | Alpine `main/linux-headers` |
+| gmp, mpfr, mpc | `https://ftp.gnu.org/gnu/` | Debian; the signed tarballs |
+| isl | `https://libisl.sourceforge.net/` | Debian |
+| LLVM | `https://github.com/llvm/llvm-project/releases` | Alpine `main/clang`, Fedora `llvm` |
+| FreeBSD | `https://download.freebsd.org/ftp/releases`, archive on `archive.freebsd.org` | none |
+| NetBSD | `https://ftp.netbsd.org/pub/NetBSD/` | none |
+| zlib, zstd | their GitHub releases | Debian, Alpine |
+| libxml2 | `https://download.gnome.org/sources/libxml2/` | Alpine |
+| config.sub, config.guess | `https://git.savannah.gnu.org/git/config.git`, mirror `https://github.com/GitMirroring/config` | none; compare the pin with `git ls-remote <mirror> HEAD` |
+
+### 5.2 CVEs
+
+| Need | Source |
+|---|---|
+| Fix commits and the vulnerable range of a CVE in glibc | `advisories/GLIBC-SA-*` in the glibc repository, since 2023 |
+| Scores | NVD, `https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=<id>`, about one request per six seconds without a key |
+| Backports written for old glibc | Debian `glibc-team/glibc` (suite branches) and the Ubuntu glibc package: single files `CVE-<id>.patch`, some with prerequisites `CVE-<id>-pre1.patch` and parts `-1`, `-2` |
+| libstdc++ CVEs | the `gcc-<N>-debian` branches, Fedora `gcc`, OpenEmbedded Core |
+| binutils CVEs | OpenEmbedded Core, Fedora `binutils` |
+
+### 5.3 The tree itself
+
+The neighbours of a version are a reference too. Before a patch directory is sorted by hand, list what the directories around it carry:
+
+```sh
+for d in patches/gcc-15.*; do echo "$d: $(ls $d | wc -l) files"; done
+diff <(ls patches/gcc-15.2.0) <(ls patches/gcc-15.3.0)
+```
+
+## 6. Component notes
+
+### 6.1 Verifying an archive
+
+The sha1 in a hash file proves that later downloads are the file you saw. It does not prove that the file is the release. Check that once, when adding a version:
+
+- GNU projects sign their tarballs. Fetch `<archive>.sig` from the same directory and run `gpg --verify` after importing the signer's key from a keyserver. gcc.gnu.org and kernel.org also publish checksum files (`sha512.sum`, `sha256sums.asc`), and GitHub shows a digest for every release asset.
+- NetBSD publishes `SHA512` next to the sets; the lines have the form `SHA512 (base.tar.xz) = <hash>`. Compare all twelve files.
+- isl publishes no signatures. Compare the `.tar.bz2` and the `.tar.xz` of the same version: both must unpack to identical trees.
+- `https://ftpmirror.gnu.org` answers with a redirect. Use `curl -L`.
+- If a mirror answers 404 for `gcc/<version>/<archive>`, another mirror or `gcc-<version>` as the directory name usually works.
+
+### 6.2 Preparing a patch directory for a new version
+
+Copy the directory of the nearest version and sort the files with `try` on a tree of the new version:
+
+- `have`: the release contains the change. Delete the file.
+- `ok`: the release does not have it. Keep the file and read it once to be sure it is still wanted (rule 2).
+- `fail` or `fuzz`: read the code. If the release made the change in another form, delete the file. If only the context moved, port the hunks.
+
+When a distribution has already moved to the same version, read its patch list first: the files it dropped are the ones the release contains, and the ones it regenerated are the ones whose context moved.
+
+Keep the flavour suffixes: `-musl.diff` for musl-only changes, `-mingw.diff` for mingw-only changes.
+
+### 6.3 GCC
+
+A new GCC version gets the patch directory of the nearest version. What differs between versions:
+
+- GCC 16 and later: the libc configure gets `-fno-link-libatomic` (`LIBC_CC_FOR_BUILD`), because GCC 16 links libatomic into every link before libatomic exists.
+- GCC 12.2 to 15.2 need `libcody-Make-it-buildable-by-C++11-to-C++26.diff` on a host compiler whose default C++ dialect is C++20 or newer, as GCC 16. The fix is upstream's (2025-11-21) and is in the releases from 15.3 on. The three libcody files are the same in 12.2.0, 13.2.0, 14.2.0, 14.3.0, 15.1.0 and 15.2.0, so one patch serves the six directories.
+- GCC 12.2 to 14.3 need the fixes of the include order in `gcc/system.h` with a current libstdc++ on the host, as GCC 16: `build-Include-safe-ctype.h-after-C++-standard-headers.diff` for 12.2 and 13.2, `build-Move-sstream-and-memory-include-above-safe-ctype.h.diff` for 12.2 to 14.3. `safe-ctype.h` defines `toupper` and `tolower` as macros, which breaks the declarations that `<memory>` pulls in from `<locale_facets.h>`, so the C++ headers have to come first. Both changes are upstream's and in GCC 15; the file for 12.2.0 is a port without the `<sstream>` part, which GCC 12 has not. GCC 11 and older include no `<memory>` there.
+- mingw targets: `--enable-tls` only for x86 with GCC 14.3 and later (`TLS_CONFIG`); the other mingw targets use the emulated TLS of libgcc.
+- aarch64-w64-mingw32: GCC 16.2.0 is the first version with a 64-bit `long double`. No released GCC has SEH for that target, so C++ exceptions and `std::thread` do not work there; the clang toolchain is the answer for C++ on Windows on ARM.
+- GCC 14.3, 15.2 and 15.3 carry `0013-native-tls-mingw.diff`; 15.2 and 15.3 also `0017-mingw-fix-tls-fdata-sections-mingw.diff`.
+- The SEH and CodeView fixes of MSYS2 are mingw-only: `0030-i386-keep-seh-for-sysv-abi-functions-mingw.diff` and `0032-fix-codeview-crashes-mingw.diff`.
+- GCC 11.3 and 11.4 need a cast in libiberty for a current host compiler (`0008-libiberty-mach-o-set-32-cast.diff`).
+- GCC 10.3 needs the include and library directory of `--with-zstd` passed to the build (`0009-with-zstd-prefix.diff`), or `lto1` fails to link.
+- On macOS hosts, GCC 9.2 and older need `-Wl,-undefined,dynamic_lookup` for the libcc1 plugin.
+- GCC 6 needs an explicit `#include <isl/val.h>` in `gcc/graphite.h`.
+- The oldest version known to build on a current host is 6.5.0, on musl. GCC 5 and older do not build against the current isl.
+- The patch directories of 12.2.0 have an incomplete musl set.
+- GCC 16.2.0 carries `PR128472-s390-libgcc-disable-decimal-float.diff`, upstream's fix for the libgcc build of s390x with `--disable-decimal-float`: the `_Float16` support of GCC 16 added conversions to and from decimal float, which fail without it. The fix is in trunk since 2026-11-05; drop the file when the release carries it.
+- GCC 16.2.0 carries `0013-freebsd-libgcc-cpuinfo-hwcap.diff`: the CPU feature detection of libgcc for aarch64 calls `getauxval` under the guard of `<sys/auxv.h>`, which FreeBSD has without the function. The guard of `<asm/hwcap.h>`, which GCC 15 has and which the FreeBSD port restores for GCC 16 ([PR 294062](https://bugs.freebsd.org/bugzilla/show_bug.cgi?id=294062)), compiles the detection out there.
+- GCC 16.2.0 carries `PR127153-loongarch-both-nonzero-miscompile.diff`, a wrong-code fix from the GCC 16 branch that crosstool-NG and nixpkgs ship. GCC 14 to 16 carry the libstdc++ fixes that Debian, Fedora and OpenEmbedded ship for the same versions.
+
+### 6.4 glibc
+
+`x86_64-linux-gnu` is pinned to glibc 2.28 in `targets.yaml`, so the default target does not test the default glibc; name a `-<version>` ID for that. The libc is configured with `--enable-kernel=3.2.0 --disable-nscd --disable-crypt`.
+
+A new version: section 3.6. Keep `i386-fix-rtld_hidden_def-without-HAVE_GCC_IFUNC.diff` on every version from 2.38 on.
+
+### 6.5 binutils
+
+Move to a new release when there is one. The old versions keep the fixes that Debian and crosstool-NG still carry for them. `1004-ld-pdb-read-inline-lines-signature-mingw.diff` of 2.44 to 2.47 repaired a link that aborted with `-gcodeview`. `patches/binutils-2.47/git-updates.patch` carries the fixes of the release branch; the tools report `2.47.0.<date>`.
+
+### 6.6 gmp, mpfr, mpc, isl
+
+They are built inside every GCC (section 7.4), so a bump changes all toolchains. Build the newest and the oldest GCC version that is meant to work.
+
+### 6.7 musl
+
+Hash file, defaults, and the patch directory of the previous version minus what the release contains.
+
+The i386 targets (`i486`, `i586`, `i686`) build without the default stack protector (`SSP_CONFIG` in `litecross/Makefile.gcc`). Their PIE code calls `__stack_chk_fail_local`, which musl has in `libc.a` only; GCC adds `libssp_nonshared`, which has it, only for an explicit `-fstack-protector` option (`0001-ssp_nonshared-musl.diff`, the patch of OpenEmbedded). With the default on, libatomic fails to configure and no program links. `-fstack-protector-strong` on the command line works. GCC has no fix of its own: [PR127138](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=127138).
+
+### 6.8 NetBSD
+
+A bump touches the hash files of all twelve sets, `NETBSD_VER` in the Makefile, and the `NETBSD_VER` line of every NetBSD target in `targets.yaml`. The sets of a release are listed under `https://ftp.netbsd.org/pub/NetBSD/NetBSD-<version>/<arch>/binary/sets/`, with a `SHA512` file. The archive format is a property of the architecture and changes between releases (section 7.5): amd64 and evbarm-aarch64 ship `tar.xz`, i386, evbppc and evbmips-mipsel ship `tgz`, and sparc64 switched from `tar.xz` to `tgz` with NetBSD 11. Releases disappear from the mirrors, the archive included: 10.1 was gone from all of them within a year.
+
+### 6.9 FreeBSD
+
+`freebsd-<version>-<arch>.tar.xz` for amd64, aarch64, powerpc, powerpc64, powerpc64le and riscv64. Pruned releases are still on `archive.freebsd.org`, and the download rule tries it second. Target names keep their old numbers when they move: `freebsd13` and `freebsd14` both build 14.5, `freebsd15` builds 15.1.
+
+### 6.10 Linux
+
+`LINUX_VER` names a kernel release whose headers are installed. The patch directory is `patches/linux-<version>/`.
+
+### 6.11 mingw-w64
+
+`MINGW_CONFIG` is `--with-default-msvcrt=ucrt --with-default-win32-winnt=0x601`, the same choice as llvm-mingw. `--enable-secure-api` is recognised by nothing, `--with-default-win32-winnt` by the headers only, and `--with-default-msvcrt` by the headers and the CRT.
+
+The printf family of the UCRT prints `long double` as `double`. `-D__USE_MINGW_ANSI_STDIO=1` selects the printf of mingw-w64, which keeps the type. libstdc++ prints `long double` correctly without the macro. The libc++ of the clang toolchain formats floating point through the printf family and is therefore built with the macro (section 6.12).
+
+### 6.12 LLVM
+
+It belongs to the clang toolchain (`build.sh -e clang`, `sources.sh -T clang`). The patch directory is `patches/llvm-project-<version>.src/`; a new version gets a copy of the previous one, and the old directory stays. `1004-clangcodegen-depend-on-analysis_gen.patch` covers a missing CMake dependency whose upstream fix is on main only; the build also pre-materialises `ninja intrinsics_gen analysis_gen`.
+
+`FULL_LLVM_CONFIG` builds libc++ for the i586, i686 and x86_64 mingw targets with `LIBCXX_ADDITIONAL_COMPILE_FLAGS=-D__USE_MINGW_ANSI_STDIO=1`, as `build-libcxx.sh` of llvm-mingw does: the printf family of the UCRT prints `long double` as `double` (section 6.11). `RUNTIMES_<target>_<name>` hands `<name>` to the runtimes build as a CMake cache variable; `LIBCXX_CXX_FLAGS` is only a name in a comment of `libcxx/CMakeLists.txt`.
+
+### 6.13 zlib, zstd, libxml2
+
+They are built as host dependencies of the clang toolchain; zstd is also used by GCC. `ZLIB_SITE` is the GitHub release page, because `zlib.net` dropped the old tarballs, and the download rule reads the version from the archive name. The CMake of libxml2 prints `2.9.13` during the build; that is a fallback string.
+
+### 6.14 The macOS host
+
+`scripts/build.sh` exports `MACOSX_DEPLOYMENT_TARGET` with a default of 11.0. Without it the host compiler's default wins, and that follows the machine: a clang built on a current macOS had `minos 27.0`. Such a binary still starts on older releases, but the symbols it linked from the newer SDK may be missing there.
+
+## 7. Background: where things live and how the build uses them
+
+### 7.1 Where things live
+
+| What | Where | Remarks |
+|---|---|---|
+| Default versions for a plain `make` | top of `Makefile` | used only when `build.sh` is not involved |
+| Default versions for `build.sh` and CI | `defaults:` block of `scripts/targets.yaml` | |
+| Versions of a single target | entries of `scripts/targets.yaml` | `x86_64-linux-gnu` builds glibc 2.28; no target pins `GCC_VER` |
+| Target list | `scripts/targets.yaml` | one entry per `TARGET`, plus entries with an `ID` such as `x86_64-linux-gnu-2.43` |
+| Downloadable archives | `hashes/<archive>.sha1` | one line `<sha1>  <archive>` |
+| Download sites | `*_SITE` in `Makefile` | `CHINA=1` switches to mirrors in China |
+| Patches | `patches/<component>-<version>/` | one directory per carried version |
+| Build driver | `scripts/build.sh` | writes `config.mak`, calls make |
+| Source list and cache key | `scripts/sources.sh` | `list`, `download`, `cache-key` |
+| GCC and binutils build | `litecross/Makefile.gcc` | |
+| Clang toolchain build | `litecross/Makefile.clang` | |
+| Symlink-safe wrapper around `patch` | `cowpatch.sh` | for the kernel sources |
+| Build, test and release of one target | `.github/workflows/single-target.yml` | |
+
+`CONFIG_SUB_REV` lives in the Makefile and again as a fixed value in `scripts/build.sh`.
+
+### 7.2 Download and extraction
+
+The Makefile has one generic download rule, `$(SOURCES)/%: hashes/%.sha1`. The site comes from the prefix of the archive name. An archive can be downloaded if and only if it has a hash file. Downloads go through `curl -f` with retries and a limit of 600 seconds per request, and without resume; a large file on a slow mirror never finishes, so fetch it by hand and compare the sha1.
+
+`scripts/sources.sh` turns the versions of `targets.yaml` into archive names and reads the extension of an archive from its hash file:
+
+- `list [-T <id>|clang]` prints the archives a target needs.
+- `download -S <dir> [-T <id>|clang] [-C]` fetches them; `-C` selects the mirrors in China.
+- `cache-key [-T <id>|clang]` prints the key CI uses for its sources cache.
+
+It reads only `targets.yaml`; a version given in the environment is downloaded by the Makefile rule at build time.
+
+Extraction is chosen by extension: `.tar.gz`, `.tar.bz2` and `.tar.xz` have rules, `.tgz` only inside the NetBSD rules. The kernel sources are unpacked once and linked into the build directory as a tree of symlinks; `cowpatch.sh` copies each symlinked file that a patch touches. The BSD sets are not copied: the build directory is a symlink to the unpacked set.
+
+### 7.3 Patch application
+
+For every component, the Makefile extracts the archive, then applies all files of `patches/<component>-<version>/` in one run of `patch -p1`. The files are concatenated in the byte order of their names.
+
+| Target | Left out |
+|---|---|
+| mingw | `*-musl.diff`, `*-gnu.diff`, `*-freebsd.diff`, `*-netbsd.diff`, `*-nonmingw.diff` |
+| freebsd | `*-mingw.diff`, `*-gnu.diff`, `*-musl.diff`, `*-netbsd.diff`, `*-nofreebsd.diff` |
+| netbsd | `*-mingw.diff`, `*-gnu.diff`, `*-musl.diff`, `*-freebsd.diff`, `*-nonetbsd.diff` |
+| musl | `*-mingw.diff`, `*-gnu.diff`, `*-freebsd.diff`, `*-netbsd.diff`, `*-nonmusl.diff` |
+| anything else (glibc) | `*-mingw.diff`, `*-musl.diff`, `*-freebsd.diff`, `*-netbsd.diff`, `*-nongnu.diff` |
+
+The filter matches these suffixes with the `.diff` extension; in practice only `-musl.diff` and `-mingw.diff` are in use. Every other file, whatever its extension, is applied everywhere. After patching, every `config.sub` and `config.guess` is replaced with the pinned copies.
+
+What matters when something goes wrong:
+
+- `patch` runs with its default fuzz of 2. Read the apply log for `with fuzz`, not only for `FAILED`.
+- A hunk that does not apply makes `patch` exit with 1, and that is the exit status of the Makefile rule. The build stops.
+- A file without a trailing newline glues itself to the next file, and a hunk header that announces more lines than the hunk has makes `patch` swallow the first lines of the next file.
+- A dry run of the whole directory reports `No file to patch` for a file that an earlier patch of the same stream created. Apply for real.
+- Renames need GNU patch 2.7 or later; Apple's `/usr/bin/patch` changes the old path and exits with 0.
+- glibc 2.39 and later ship the directory `advisories/`, and their tracker adds a file named `ADVISORIES` next to it. On a case-insensitive filesystem the two collide and `patch` refuses.
+
+### 7.4 GCC and its in-tree libraries
+
+`litecross/Makefile.gcc` builds GCC and binutils in one configured tree and links the sources of gmp, mpfr, mpc and isl into it. Every GCC version is compiled against them, so a bump of one changes all toolchains. An in-tree isl turns graphite on; the isl API matters for every GCC from 6 on.
+
+The libc is built with the stage-one compiler, before libgcc, libatomic and libstdc++ exist. A flag that the libc build needs belongs in the compiler command of the libc configure, not in an exported `CFLAGS`: exported flags reach the prerequisites and break host tools such as zstd.
+
+GCC also installs its own headers next to the compiler. For `<limits.h>` it installs the copy that continues into the `limits.h` of the system when the build sysroot has one at the time `all-gcc` runs, and the standalone copy otherwise. The libc is built after the compiler, so the standalone copy is what comes out, and the search order of a glibc target reaches it before the headers of the libc: no `PATH_MAX`, `MB_LEN_MAX` 1, `_FORTIFY_SOURCE` failing on glibc 2.17, and binutils compiled by such a toolchain for a Linux host failing on `PATH_MAX` in `ldmain.c`. `obj_gcc/gcc/.lc_headers` makes the headers again once the headers of the libc are in the sysroot, before libgcc; the rule of GCC then takes the copy that continues. The mingw targets need no second pass: their headers are in the sysroot before `all-gcc`. Having the other copy from the start (`LIMITS_H_TEST=true`) is not an option: glibc 2.17 is configured with the stage-one compiler, and the preprocessor check of its configure includes `<limits.h>`, which the copy that continues cannot resolve while the libc headers do not exist. musl is not affected by the standalone copy: its search order lists the libc first.
+
+### 7.5 Sysroots
+
+glibc, musl and mingw-w64 are built from source. The BSD targets use the system libraries and headers of a release: the `base` set for FreeBSD, the `base` and `comp` sets for NetBSD. `FREEBSD_ARCH_RULES` maps a target to the directory of the FreeBSD download site.
+
+### 7.6 CI
+
+`single-target.yml` builds, tests and releases one target; the clang chain uses it for every run. The `build-on-*.yml` workflows split the GCC target list through `get-targets.yml` into chunks that `multi-target.yml` builds; `native*.yml` and `canadian-cross*.yml` run after them. The full matrix of about 620 target IDs is built only there.
+
+Linux jobs run `build.sh -LDPl -a -S ... -R ... -o ... -T <id>` inside an Alpine container; macOS jobs add `-c gcc-16 -x g++-16`. `-L`, `-D` and `-P` only shape the log, and `-a` creates the release archive.
+
+What the workflows require:
+
+- The sources cache key is `sources-<key>-<target>`. The namespace is shared by all workflows, and a per-target source set saved under the key without the target suffix was restored by every other job.
+- A dispatch with `target=clang` ran in GCC mode until the workflow passed `-e clang` itself.
+- macOS jobs create case-sensitive volumes for the work and source directories.
+- Workflows that start other workflows need `permissions: actions: write`, and uploads need `contents: write`.
+- Release assets are limited to 2 GiB each; `release.yml` splits larger files. The `debug-run-id` input of `single-target.yml` reuses the artifact of an earlier run instead of rebuilding.
+
+## 8. Troubleshooting
+
+Each entry is a symptom, its cause, and what to do.
+
+**`File ADVISORIES is not a regular file -- refusing to patch`.** The tree is on a case-insensitive filesystem. Move the work directory to a case-sensitive volume.
+
+**`SOURCES FAILED` right after the build starts.** A download failed; search the log for `curl:`. `musl.libc.org` times out now and then, and `curl --retry` does not retry on SSL errors. `git.savannah.gnu.org` refuses TLS connections from some networks. Download the file with retries into the sources directory, check the hash, and start again. The same message appears when two builds share an empty sources directory.
+
+**A hash mismatch from a GNU mirror.** `ftpmirror.gnu.org` answers with a redirect. Fetch again with `curl -L`.
+
+**404 for a GCC tarball or a NetBSD set.** Not every mirror has the `gcc/<version>/` directory; try another mirror or `https://ftp.gnu.org/gnu/gcc/gcc-<version>/`. The Makefile retries downloads, but not on 404. The NetBSD mirrors answer 404 to `curl` without a browser `User-Agent`. A BSD release can also be gone.
+
+**A snapshot version cannot be downloaded.** Snapshots stay on their server for a few weeks. `hashes/binutils-397a64b3.tar.bz2.sha1` is such a leftover.
+
+**`No rule to make target` for a `.orig` target in a dry run.** The rules are anchored at the absolute `ORIG_DIR`. Pass an absolute target path.
+
+**`No file to patch` in a dry run of a patch directory.** A file that an earlier patch of the same stream creates. Apply for real.
+
+**A renamed file was patched under its old name.** Apple's `patch` is not rename-aware. Use GNU patch.
+
+**`cannot find -latomic_asneeded` while linking glibc, with GCC 16.** The libc is linked before libatomic exists. The flag belongs in the compiler command of the libc configure. Do not export it in `CFLAGS`: the host build of zstd then fails with `unrecognized command-line option`.
+
+**`__thread` does not compile on a mingw target.** `--enable-tls` was passed to a GCC that has no native TLS for the target.
+
+**`'isl_val_free' was not declared in this scope` (GCC 6).** The patch is `patches/gcc-6.5.0/0029-graphite-include-isl-val.diff`.
+
+**`'isl_map_n_out' was not declared` (GCC 5 and older).** These versions do not build against the current isl.
+
+**`Undefined symbols for architecture arm64` while linking `libcc1plugin.la` on macOS.** The tree carries `-Wl,-undefined,dynamic_lookup` for 6.5.0, 7.5.0, 8.5.0 and 9.2.0; GCC 9.3 and later pass it themselves.
+
+**`passing argument 1 of 'set_32' from incompatible pointer type` in libiberty (GCC 11.3, 11.4).** The cast patch is `0008-libiberty-mach-o-set-32-cast.diff`.
+
+**`fatal error: zstd.h`, or `ld: library 'zstd' not found` while linking `lto1` (GCC 10.3).** `0009-with-zstd-prefix.diff` passes the directories of `--with-zstd` through `ZSTD_CPPFLAGS` and `ZSTD_LDFLAGS`, as GCC 11 does.
+
+**The wrong glibc is being tested.** `x86_64-linux-gnu` builds glibc 2.28. Use an ID with the version.
+
+**A toolchain built on macOS fails on an older macOS release.** `vtool -show-build` shows a `minos` above the version of that machine. `MACOSX_DEPLOYMENT_TARGET` was not set.
+
+**A standalone patch fails with `Reversed (or previously applied) detected` after a tracker or an aggregate was refreshed.** It carries the same change now. Delete the standalone file.
+
+**`patch unexpectedly ends in middle of line`, or the first hunk of a patch fails while the rest applies.** Two files were glued together. The lint of section 3.10 finds both causes.
+
+**A hunk applied `with fuzz`.** Compare the files with the baseline of section 3.10; one that is new is to be looked at.
+
+**A build uses the old version after a bump.** The build directory keeps its `config.mak` and its `src_*` symlinks. Build in a fresh directory.
+
+**macOS differences.** The Makefile needs `sha1sum` and GNU make; use GNU `patch` as `gpatch`. BSD `sed -i` takes an extension argument and BSD `grep` has no `-P`. `mktemp -d` without a template ignores `TMPDIR`; give it a template. Run text tools on patch files with `LC_ALL=C`. Patterns that start with `-` need `grep -e`.
+
+**`-fsanitize=address` does not link, or `-static-pie` fails on 32-bit arm.** Known limits of the configuration: libsanitizer is not built, and the arm ports of glibc 2.35 to 2.42 have no static PIE.
+
+**`'PATH_MAX' undeclared`, or `Assumed value of MB_LEN_MAX wrong` with `_FORTIFY_SOURCE`, on a glibc target.** The toolchain has the standalone `limits.h` of GCC installed (section 7.4); it was built before the headers of GCC were made again after the libc headers. The same toolchain fails on `PATH_MAX` in `ldmain.c` when it compiles binutils for a Linux host. Until it is rebuilt, `-isystem <sysroot>/usr/include` puts the headers of the libc first.
+
+**`C preprocessor ... fails sanity check` while configuring glibc 2.17, with `fatal error: limits.h: No such file or directory` below.** The compiler has the `limits.h` of GCC that continues into the one of the system while the libc headers do not exist yet. The copy that continues belongs after the libc headers (`obj_gcc/gcc/.lc_headers`, section 7.4), not from `all-gcc` on.
+
+**`no matching function for call to 'S2C(const char8_t [2])'` while building GCC 12 to 15.2.** The host compiler defaults to C++20 or newer. `libcody-Make-it-buildable-by-C++11-to-C++26.diff` belongs in the patch directory (section 6.3).
+
+**`macro 'toupper' passed 2 arguments, but takes just 1` in `bits/locale_facets.h` while building GCC 12.2 to 14.3.** The libstdc++ of the host compiler reaches `<locale_facets.h>` through `<memory>`, as libstdc++ 16 does. The two `build-…safe-ctype…diff` files belong in the patch directory (section 6.3).
+
+**`decimal floating-point not supported for this target` in `libgcc/config/s390/_dpd_hf_to_*.c` while building GCC 16 for s390x.** The build passes `--disable-decimal-float`. `PR128472-s390-libgcc-disable-decimal-float.diff` belongs in the patch directory (section 6.3).
+
+**`implicit declaration of function 'getauxval'` in `libgcc/config/aarch64/cpuinfo.c` for an aarch64 FreeBSD target with GCC 16.** FreeBSD has `<sys/auxv.h>` without `getauxval`. `0013-freebsd-libgcc-cpuinfo-hwcap.diff` belongs in the patch directory (section 6.3).
+
+**`Pthreads are required to build libatomic` while configuring libatomic, or `undefined reference to '__stack_chk_fail_local'`, on an i386 musl target.** The compiler has the stack protector on by default while musl has `__stack_chk_fail_local` in `libc.a` only. `SSP_CONFIG = --disable-default-ssp` belongs in the musl block of `litecross/Makefile.gcc` for these targets (section 6.7); `-fstack-protector-strong` on the command line links `libssp_nonshared`.
+
+**A static C++ program crashes or hangs in `std::condition_variable`, `std::thread` or `std::call_once` on a glibc before 2.34.** libstdc++ and libgcc refer to the pthread functions as weak symbols, and the linker takes nothing out of an archive for a weak reference, so `libpthread.a` of separate members leaves `pthread_cond_wait` and the like out of a static link even with `-pthread`. GCC treats this as intended behaviour and points to the link command ([PR 52590](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=52590), [PR 57740](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=57740), [PR 58909](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=58909)); the toolchain leaves `libpthread.a` as glibc installs it. Link with `-Wl,--whole-archive -lpthread -Wl,--no-whole-archive`, or link dynamically. From glibc 2.34 on, the pthread functions are in libc and the problem does not exist.
+
+**A program built without `-pthread` on a glibc before 2.34.** `std::thread` fails at link time on `pthread_create`, as libstdc++ intends since GCC 13. `std::call_once` throws `std::system_error` with `Unknown error -1` at its first call ([PR 55394](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=55394)), while `std::mutex` and `std::condition_variable` in a program without threads work as no-ops. `-pthread` is the fix.
+
+**`long double` prints wrong on a mingw target.** The printf family of the UCRT prints it as `double`. Pass `-D__USE_MINGW_ANSI_STDIO=1` (section 6.11).
+
+**A `git` command on a partial clone takes forever.** Each missing object is fetched. Set `GIT_NO_LAZY_FETCH=1` for existence checks. A shallow clone makes `git log --since` and `merge-base --is-ancestor` say "not on branch" for commits that are on the branch; deepen before asking.
+
+**Downloaded archives are untrusted input.** Unpack each one into a new, empty directory; keep scripts elsewhere and pass the path as an argument. Run Python that reads them with `-I`.

@@ -1,0 +1,31 @@
+Fix the -z combreloc configure test with BSD grep
+
+The test for "-z combreloc" pipes readelf output through a grep pattern
+with an empty alternative.  BSD grep (the default on macOS) rejects it
+with "empty (sub)expression" and exits with status 2, which configure
+takes as "not found".  HAVE_Z_COMBRELOC is then undefined and ld.so
+falls back to the slow path that mixes relative relocations with the
+rest.  Use a pattern both grep flavours accept.
+
+--- a/configure
++++ b/configure
+@@ -6507,7 +6507,7 @@
+   $as_echo "$as_me:${as_lineno-$LINENO}: \$? = $ac_status" >&5
+   test $ac_status = 0; }; }
+ then
+-  if $READELF -S conftest.so | grep '\.rel\(a\|\)\.dyn' > /dev/null; then
++  if $READELF -S conftest.so | grep '\.\(rel\|rela\)\.dyn' > /dev/null; then
+     libc_cv_z_combreloc=yes
+   else
+     libc_cv_z_combreloc=no
+--- a/configure.in
++++ b/configure.in
+@@ -1542,7 +1542,7 @@
+ dnl introducing new options this is not easily doable.  Instead use a tool
+ dnl which always is cross-platform: readelf.  To detect whether -z combreloc
+ dnl look for a section named .rel.dyn.
+-  if $READELF -S conftest.so | grep '\.rel\(a\|\)\.dyn' > /dev/null; then
++  if $READELF -S conftest.so | grep '\.\(rel\|rela\)\.dyn' > /dev/null; then
+     libc_cv_z_combreloc=yes
+   else
+     libc_cv_z_combreloc=no

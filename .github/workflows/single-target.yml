@@ -68,9 +68,8 @@ on:
         type: string
         default: ""
 
-# explicit grant: org default token is read-only and called workflows cannot elevate
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   setup:
@@ -210,7 +209,7 @@ jobs:
             gpatch \
             coreutils \
             findutils \
-            gcc@14 \
+            gcc@16 \
             perl \
             libtool \
             bison \
@@ -221,7 +220,7 @@ jobs:
             $BREW_EXTRA
 
           # Lock gcc/g++ in memory for faster access
-          GCC_PREFIX=$(brew --prefix gcc@14)
+          GCC_PREFIX=$(brew --prefix gcc@16)
           sudo vmtouch -l -h -f -d "$GCC_PREFIX"
 
       # Try cache first
@@ -381,8 +380,8 @@ jobs:
           find "${{ github.workspace }}/sources" -type f -exec touch {} +
           bash scripts/build.sh \
             -LDPl \
-            -c "gcc-14" \
-            -x "g++-14" \
+            -c "gcc-16" \
+            -x "g++-16" \
             -a \
             -S "${{ github.workspace }}/sources" \
             -R /Volumes/orig \
@@ -410,7 +409,24 @@ jobs:
     needs: [setup, build]
     if: always() && startsWith(inputs.platform, 'windows') && inputs.target == 'clang' && needs.setup.result == 'success' && (needs.build.result == 'success' || inputs.debug-run-id != '')
     runs-on: ${{ needs.setup.outputs.test-runner }}
+    permissions:
+      actions: read
+    env:
+      WINDOWS_ARCHIVE: ${{ inputs.platform == 'windows-arm64' && 'clang-win-aarch64.zip' || 'clang-win-x86_64.zip' }}
     steps:
+      - name: Verify source of reused release artifact
+        if: inputs.debug-run-id != '' && (startsWith(github.ref, 'refs/tags/') || inputs.tag != '')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.debug-run-id }}
+        run: |
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]] || exit 1
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" |
+            jq -e --arg repo "$GITHUB_REPOSITORY" '
+              .head_repository.full_name == $repo and .event == "workflow_dispatch" and
+              .path == ".github/workflows/single-target.yml"'
+
       - name: Download toolchain
         timeout-minutes: 10
         uses: actions/download-artifact@v7
@@ -419,27 +435,34 @@ jobs:
           run-id: ${{ inputs.debug-run-id != '' && inputs.debug-run-id || github.run_id }}
           github-token: ${{ github.token }}
 
+      # The release workflow downloads from this run. Preserve the original
+      # zip before executing anything from the selected artifact.
+      - name: Stage reused toolchain for release
+        if: inputs.debug-run-id != '' && (startsWith(github.ref, 'refs/tags/') || inputs.tag != '')
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ inputs.target }}-${{ inputs.platform }}
+          path: ${{ env.WINDOWS_ARCHIVE }}
+          if-no-files-found: error
+
       - name: Extract
         shell: pwsh
         run: |
-          $archive = Get-ChildItem *.zip | Select-Object -First 1
-          tar -xf $archive.Name
+          tar -xf $env:WINDOWS_ARCHIVE
 
       - name: clang --version
         shell: pwsh
         run: ./clang/bin/clang.exe --version
 
       # Discriminates binary-level, cfg-level and driver-init failures of the
-      # bin/ wrappers before the real smoke steps run. Informational only.
+      # bin/ launchers before the real smoke steps run. Informational only.
       - name: Wrapper diagnostics
         shell: pwsh
         run: |
           $w = "./bin/${{ needs.setup.outputs.clang-host }}-clang.exe"
           "bin entries: $((Get-ChildItem bin).Count)"
-          $h1 = (Get-FileHash $w -Algorithm SHA256).Hash
-          $h2 = (Get-FileHash ./clang/bin/clang.exe -Algorithm SHA256).Hash
-          "wrapper is a byte-identical copy of clang.exe: $($h1 -eq $h2)"
-          Get-ChildItem bin -Filter "*-clang.cfg" | ForEach-Object { "--- $($_.Name)"; Get-Content $_.FullName }
+          "largest file in bin/: $((Get-ChildItem bin | Measure-Object Length -Maximum).Maximum) bytes; clang.exe: $((Get-Item ./clang/bin/clang.exe).Length) bytes"
+          Get-ChildItem clang/bin -Filter "*-clang.cfg" | Select-Object -First 4 | ForEach-Object { "--- $($_.Name)"; Get-Content $_.FullName }
           & $w --version 2>&1 | ForEach-Object { "$_" }
           "wrapper --version exit: $LASTEXITCODE"
           & $w --no-default-config --version 2>&1 | ForEach-Object { "$_" }
@@ -463,6 +486,120 @@ jobs:
           } else {
             "diag.exe was not produced"
           }
+          exit 0
+
+      # bin/ holds small launchers that hand over to clang/bin (a full copy
+      # per alias made the zip several GB). These checks cover what a copy
+      # would not: the alias-to-tool mapping, verbatim argument forwarding and
+      # exit code propagation.
+      - name: Launcher checks
+        shell: pwsh
+        run: |
+          $t = "${{ needs.setup.outputs.clang-host }}"
+          Set-Content -Path c-only.c -Value 'int main(void){void *p = 0; int *q = p; return q != 0;}'
+          Set-Content -Path cxx-only.cc -Value 'template<typename T> T f(T a){return a;} int main(){return f(0);}'
+          Set-Content -Path fail.c -Value 'int main(void){return nope;}'
+          Set-Content -Path obj.c -Value 'int f(void){return 1;}'
+          Set-Content -Path args.rsp -Value '-c obj.c -o rsp.o'
+          # C-only code must not reach a C++ driver and C++-only code must
+          # not reach a C driver; every other alias must start its tool
+          $plan = @(
+            'cc -c c-only.c -o cc.o',
+            'gcc -c c-only.c -o gcc.o',
+            'clang -c c-only.c -o clang.o',
+            'c++ -c cxx-only.cc -o cxx.o',
+            'g++ -c cxx-only.cc -o gpp.o',
+            'clang++ -c cxx-only.cc -o clangxx.o',
+            'cpp c-only.c -o cpp.i',
+            'ld --version',
+            'ar --version',
+            'ranlib --version',
+            'nm --version',
+            'objcopy --version',
+            'objdump --version',
+            'size --version',
+            'strip --version',
+            'readobj --version',
+            'strings --version',
+            'ml --version',
+            'symbolizer --version',
+            'windres --version'
+          )
+          foreach ($line in $plan) {
+            $parts = $line -split ' '
+            $alias = "$t-" + $parts[0] + ".exe"
+            $rest = $parts[1..($parts.Length - 1)]
+            & "./bin/$alias" @rest | Out-Null
+            if ($LASTEXITCODE -ne 0) { "launcher check failed: $line (exit $LASTEXITCODE)"; exit 1 }
+          }
+          if (-not (Select-String -Path cpp.i -Pattern 'int main' -Quiet)) { throw "cpp produced no preprocessed source" }
+          foreach ($tool in 'lld-link', 'llvm-ar', 'llvm-ranlib') {
+            & "./bin/$tool.exe" --version | Out-Null
+            if ($LASTEXITCODE -ne 0) { "launcher check failed: bin/$tool.exe (exit $LASTEXITCODE)"; exit 1 }
+          }
+          # llvm-rc and llvm-dlltool take no --version. dlltool picks its
+          # machine from its own program name and falls back to a default
+          # without one, so import libraries for several machines prove the
+          # launcher hands the target over
+          Set-Content -Path plain.rc -Value 'STRINGTABLE { 1 "hello" }'
+          & ./bin/$t-rc.exe /fo rc.res plain.rc
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path rc.res)) { "launcher check failed: rc"; exit 1 }
+          Set-Content -Path smoke.def -Value "LIBRARY smoke`nEXPORTS f"
+          $machines = [ordered]@{ 'i686-w64-mingw32' = 'COFF-i386'; 'x86_64-w64-mingw32' = 'COFF-x86-64'; 'aarch64-w64-mingw32' = 'COFF-ARM64' }
+          foreach ($mingw in $machines.Keys) {
+            Remove-Item libsmoke.a -ErrorAction SilentlyContinue
+            & "./bin/$mingw-dlltool.exe" -d smoke.def -D smoke.dll -l libsmoke.a
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path libsmoke.a)) { "launcher check failed: dlltool for $mingw"; exit 1 }
+            $lib = & "./bin/$mingw-readobj.exe" --file-headers libsmoke.a | Out-String
+            $format = $machines[$mingw]
+            if ($LASTEXITCODE -ne 0 -or $lib -notmatch "Format: $format") { "launcher check failed: $mingw import library is not $format"; exit 1 }
+          }
+          # real work through the binutils aliases
+          & ./bin/$t-clang.exe -c obj.c -o obj.o
+          if ($LASTEXITCODE -ne 0) { "launcher check failed: compile obj.c"; exit 1 }
+          & ./bin/$t-ar.exe rcs libobj.a obj.o
+          if ($LASTEXITCODE -ne 0) { throw "ar failed" }
+          & ./bin/$t-ranlib.exe libobj.a
+          if ($LASTEXITCODE -ne 0) { throw "ranlib failed" }
+          $syms = & ./bin/$t-nm.exe libobj.a
+          if ($LASTEXITCODE -ne 0 -or -not ($syms -match ' f$')) { "launcher check failed: nm through the launcher"; exit 1 }
+          & ./bin/$t-strip.exe -o stripped.o obj.o
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path stripped.o)) { throw "strip failed" }
+          & ./bin/$t-objdump.exe -d stripped.o | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "objdump failed" }
+          $hdr = & ./bin/$t-readobj.exe --file-headers obj.o | Out-String
+          if ($LASTEXITCODE -ne 0 -or $hdr -notmatch 'COFF') { "launcher check failed: readobj through the launcher"; exit 1 }
+          # exit code and diagnostics must survive the hand-over
+          $err = & ./bin/$t-gcc.exe -c fail.c -o fail.o 2>&1 | Out-String
+          if ($LASTEXITCODE -eq 0) { "launcher check failed: failing compile returned 0"; exit 1 }
+          if ($err -notmatch 'error:' -or $err -notmatch 'nope') { "launcher check failed: diagnostics lost through the launcher"; exit 1 }
+          # quoted arguments and a response file must arrive verbatim
+          Copy-Item obj.c 'spaced name.c'
+          & ./bin/$t-gcc.exe -c 'spaced name.c' -o 'spaced out.o'
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path 'spaced out.o')) { "launcher check failed: paths with spaces"; exit 1 }
+          & ./bin/$t-gcc.exe '@args.rsp'
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path rsp.o)) { "launcher check failed: response file"; exit 1 }
+          # the toolchain itself under a path with spaces
+          $spaced = Join-Path $env:RUNNER_TEMP 'tc space'
+          New-Item -ItemType Junction -Path $spaced -Target (Resolve-Path .).Path | Out-Null
+          & "$spaced/bin/$t-gcc.exe" -c c-only.c -o spaced-dir.o
+          if ($LASTEXITCODE -ne 0) { "launcher check failed: alias under a path with spaces"; exit 1 }
+          # a path outside ascii (a user name, an installed toolchain) and
+          # file names with spaces must survive the hand-over
+          $unicode = Join-Path $env:RUNNER_TEMP 'tc 中文'
+          New-Item -ItemType Junction -Path $unicode -Target (Resolve-Path .).Path | Out-Null
+          Copy-Item c-only.c '源文件 name.c'
+          & "$unicode/bin/$t-gcc.exe" -c '源文件 name.c' -o '输出 文件.o'
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path '输出 文件.o')) { "launcher check failed: alias or files under a non-ascii path"; exit 1 }
+          # CMake and Ninja reach tools through 8.3 names on some volumes.
+          # Exercise the short executable name when the volume provides one.
+          $aliasPath = "$spaced/bin/$t-gcc.exe"
+          $short = (New-Object -ComObject Scripting.FileSystemObject).GetFile($aliasPath).ShortPath
+          if ([IO.Path]::GetFileName($short) -ine "$t-gcc.exe") {
+            & $short -c c-only.c -o short.o
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path short.o)) { throw "short-name alias failed" }
+          }
+          "launcher checks OK"
           exit 0
 
       - name: Native PE build and run (host triple)
@@ -539,11 +676,13 @@ jobs:
   # Release job uses reusable workflow
   release:
     name: Release ${{ inputs.target }}
-    needs: build
-    # release also in debug-run-id mode, where the build job is skipped
+    needs: [build, windows-test]
+    permissions:
+      contents: write
     if: >-
       !cancelled() &&
-      needs.build.result != 'failure' &&
+      (needs.build.result == 'success' || (inputs.debug-run-id != '' && needs.windows-test.result == 'success')) &&
+      (!(startsWith(inputs.platform, 'windows') && inputs.target == 'clang') || needs.windows-test.result == 'success') &&
       (startsWith(github.ref, 'refs/tags/') || inputs.tag != '')
     uses: ./.github/workflows/release.yml
     with:

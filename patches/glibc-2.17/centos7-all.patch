@@ -36831,7 +36831,7 @@ index 0000000..3ebb1f5
 +0x8862	0x00CA 0x0304
 +0x8864	0x00CA 0x030C
 diff --git a/iconvdata/Makefile b/iconvdata/Makefile
-index 2840cff..6f440e3 100644
+index 2840cff..f8886d0 100644
 --- a/iconvdata/Makefile
 +++ b/iconvdata/Makefile
 @@ -34,9 +34,9 @@ modules	:= ISO8859-1 ISO8859-2 ISO8859-3 ISO8859-4 ISO8859-5		 \
@@ -36847,7 +36847,7 @@ index 2840cff..6f440e3 100644
  	   IBM856 IBM930 IBM933 IBM935 IBM937 IBM939 IBM1046		 \
  	   IBM1132 IBM1133 IBM1160 IBM1161 IBM1162 IBM1163 IBM1164	 \
  	   IBM918 IBM1004 IBM1026 CP1125 CP1250 CP1251 CP1252 CP1253	 \
-@@ -65,22 +65,21 @@ modules.so := $(addsuffix .so, $(modules))
+@@ -65,22 +65,22 @@ modules.so := $(addsuffix .so, $(modules))
  
  include ../Makeconfig
  
@@ -36859,7 +36859,8 @@ index 2840cff..6f440e3 100644
  tests = bug-iconv1 bug-iconv2 tst-loading tst-e2big tst-iconv4 bug-iconv4 \
 -	tst-iconv6 bug-iconv5 bug-iconv6 tst-iconv7 bug-iconv8 bug-iconv9
 +	tst-iconv6 bug-iconv5 bug-iconv6 tst-iconv7 bug-iconv8 bug-iconv9 \
-+	bug-iconv10 bug-iconv11 bug-iconv12 bug-iconv13
++	bug-iconv10 bug-iconv11 bug-iconv12 bug-iconv13 \
++	tst-iconv-iso-2022-cn-ext
  ifeq ($(have-thread-library),yes)
  tests += bug-iconv3
  endif
@@ -36876,7 +36877,7 @@ index 2840cff..6f440e3 100644
  libJIS-routines := jis0201 jis0208 jis0212
  libKSC-routines := ksc5601
  libGB-routines := gb2312
-@@ -153,11 +152,11 @@ gen-8bit-modules := iso8859-2 iso8859-3 iso8859-4 iso8859-6 iso8859-9 koi-8 \
+@@ -153,11 +153,11 @@ gen-8bit-modules := iso8859-2 iso8859-3 iso8859-4 iso8859-6 iso8859-9 koi-8 \
  gen-8bit-gap-modules := koi8-r latin-greek latin-greek-1 ibm256 ibm273	   \
  			ibm277 ibm278 ibm280 ibm281 ibm284 ibm285 ibm290   \
  			ibm297 ibm420 ibm424 ibm437 ibm850 ibm851 ibm852   \
@@ -36893,7 +36894,7 @@ index 2840cff..6f440e3 100644
  			csn_369103 cwi dec-mcs ecma-cyrillic gost_19768-74 \
  			greek-ccitt greek7 greek7-old inis inis-8	   \
  			inis-cyrillic iso_2033 iso_5427 iso_5427-ext	   \
-@@ -214,6 +213,7 @@ $(objpfx)iconv-rules: Makefile
+@@ -214,6 +214,7 @@ $(objpfx)iconv-rules: Makefile
  	$(AWK) 'NR == 1 { \
  		  for (i = 1; i <= NF; i++) { \
  		    printf "%s-routines := %s\n", $$i, tolower($$i); \
@@ -36901,7 +36902,7 @@ index 2840cff..6f440e3 100644
  		    printf "%s-map := gconv.map\n", $$i; \
  		  } \
  		}; \
-@@ -248,7 +248,7 @@ headers: $(addprefix $(objpfx), $(generated-modules:=.h))
+@@ -248,7 +249,7 @@ headers: $(addprefix $(objpfx), $(generated-modules:=.h))
  $(addprefix $(inst_gconvdir)/, $(modules.so)): \
      $(inst_gconvdir)/%: $(objpfx)% $(+force)
  	$(do-install-program)
@@ -36910,7 +36911,7 @@ index 2840cff..6f440e3 100644
  	$(do-install)
  ifeq (no,$(cross-compiling))
  # Update the $(prefix)/lib/gconv/gconv-modules.cache file. This is necessary
-@@ -267,6 +267,13 @@ endif # build-shared = yes
+@@ -267,6 +268,13 @@ endif # build-shared = yes
  
  include ../Rules
  
@@ -36924,7 +36925,7 @@ index 2840cff..6f440e3 100644
  ifeq ($(run-built-tests),yes)
  ifeq (yes,$(build-shared))
  tests: $(objpfx)iconv-test.out $(objpfx)tst-tables.out
-@@ -289,6 +296,10 @@ $(objpfx)bug-iconv3.out: $(objpfx)gconv-modules \
+@@ -289,16 +297,23 @@ $(objpfx)bug-iconv3.out: $(objpfx)gconv-modules \
  			 $(addprefix $(objpfx),$(modules.so))
  $(objpfx)bug-iconv5.out: $(objpfx)gconv-modules \
  			 $(addprefix $(objpfx),$(modules.so))
@@ -36935,7 +36936,12 @@ index 2840cff..6f440e3 100644
  $(objpfx)tst-loading.out: $(objpfx)gconv-modules \
  			  $(addprefix $(objpfx),$(modules.so))
  $(objpfx)tst-iconv4.out: $(objpfx)gconv-modules \
-@@ -299,6 +310,7 @@ $(objpfx)tst-iconv7.out: $(objpfx)gconv-modules \
+ 			 $(addprefix $(objpfx),$(modules.so))
+ $(objpfx)tst-iconv7.out: $(objpfx)gconv-modules \
+ 			 $(addprefix $(objpfx),$(modules.so))
++$(objpfx)tst-iconv-iso-2022-cn-ext.out: $(addprefix $(objpfx), $(gconv-modules)) \
++					$(addprefix $(objpfx),$(modules.so))
+ 
  $(objpfx)iconv-test.out: run-iconv-test.sh $(objpfx)gconv-modules \
  			 $(addprefix $(objpfx),$(modules.so)) \
  			 $(common-objdir)/iconv/iconv_prog TESTS
@@ -36943,7 +36949,7 @@ index 2840cff..6f440e3 100644
  	$(SHELL) $< $(common-objdir) '$(test-wrapper)' > $@
  
  $(objpfx)tst-tables.out: tst-tables.sh $(objpfx)gconv-modules \
-@@ -313,7 +325,5 @@ do-tests-clean common-mostlyclean: tst-tables-clean
+@@ -313,7 +328,5 @@ do-tests-clean common-mostlyclean: tst-tables-clean
  tst-tables-clean:
  	-rm -f $(objpfx)tst-*.table $(objpfx)tst-EUC-TW.irreversible
  
@@ -59419,7 +59425,7 @@ index bc2cec3..923a671 100644
  	    __builtin_expect (res, '\1') == 0 && ch !=0))		      \
  	  {								      \
 diff --git a/iconvdata/iso-2022-cn-ext.c b/iconvdata/iso-2022-cn-ext.c
-index c5cea93..c86d861 100644
+index c5cea93..661a55f 100644
 --- a/iconvdata/iso-2022-cn-ext.c
 +++ b/iconvdata/iso-2022-cn-ext.c
 @@ -47,6 +47,7 @@
@@ -59439,6 +59445,32 @@ index c5cea93..c86d861 100644
  	int used;							      \
  									      \
  	if (set == GB2312_set || ((ann & SO_ann) != CNS11643_1_ann	      \
+@@ -563,6 +564,12 @@ enum
+ 	      {								      \
+ 		const char *escseq;					      \
+ 									      \
++		if (outptr + 4 > outend)				      \
++		  {							      \
++		    result = __GCONV_FULL_OUTPUT;			      \
++		    break;						      \
++		  }							      \
++									      \
+ 		assert (used == CNS11643_2_set); /* XXX */		      \
+ 		escseq = "*H";						      \
+ 		*outptr++ = ESC;					      \
+@@ -576,6 +583,12 @@ enum
+ 	      {								      \
+ 		const char *escseq;					      \
+ 									      \
++		if (outptr + 4 > outend)				      \
++		  {							      \
++		    result = __GCONV_FULL_OUTPUT;			      \
++		    break;						      \
++		  }							      \
++									      \
+ 		assert ((used >> 5) >= 3 && (used >> 5) <= 7);		      \
+ 		escseq = "+I+J+K+L+M" + ((used >> 5) - 3) * 2;		      \
+ 		*outptr++ = ESC;					      \
 diff --git a/iconvdata/iso-2022-cn.c b/iconvdata/iso-2022-cn.c
 index b8d1006..e3539fd 100644
 --- a/iconvdata/iso-2022-cn.c
@@ -64280,6 +64312,140 @@ index 45ac551..fc7e493 100644
 +
 +#define TEST_FUNCTION do_test ()
 +#include "../test-skeleton.c"
+diff --git b/iconvdata/tst-iconv-iso-2022-cn-ext.c b/iconvdata/tst-iconv-iso-2022-cn-ext.c
+new file mode 100644
+index 0000000..96a8765
+--- /dev/null
++++ b/iconvdata/tst-iconv-iso-2022-cn-ext.c
+@@ -0,0 +1,128 @@
++/* Verify ISO-2022-CN-EXT does not write out of the bounds.
++   Copyright (C) 2024 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <stdio.h>
++#include <string.h>
++
++#include <errno.h>
++#include <iconv.h>
++#include <sys/mman.h>
++
++#include <support/xunistd.h>
++#include <support/check.h>
++#include <support/support.h>
++
++/* The test sets up a two memory page buffer with the second page marked
++   PROT_NONE to trigger a fault if the conversion writes beyond the exact
++   expected amount.  Then we carry out various conversions and precisely
++   place the start of the output buffer in order to trigger a SIGSEGV if the
++   process writes anywhere between 1 and page sized bytes more (only one
++   PROT_NONE page is setup as a canary) than expected.  These tests exercise
++   all three of the cases in ISO-2022-CN-EXT where the converter must switch
++   character sets and may run out of buffer space while doing the
++   operation.  */
++
++static int
++do_test (void)
++{
++  iconv_t cd = iconv_open ("ISO-2022-CN-EXT", "UTF-8");
++  TEST_VERIFY_EXIT (cd != (iconv_t) -1);
++
++  char *ntf;
++  size_t ntfsize;
++  char *outbufbase;
++  {
++    int pgz = getpagesize ();
++    TEST_VERIFY_EXIT (pgz > 0);
++    ntfsize = 2 * pgz;
++
++    ntf = xmmap (NULL, ntfsize, PROT_READ | PROT_WRITE, MAP_PRIVATE
++		 | MAP_ANONYMOUS, -1);
++    xmprotect (ntf + pgz, pgz, PROT_NONE);
++
++    outbufbase = ntf + pgz;
++  }
++
++  /* Check if SOdesignation escape sequence does not trigger an OOB write.  */
++  {
++    char inbuf[] = "\xe4\xba\xa4\xe6\x8d\xa2";
++
++    for (int i = 0; i < 9; i++)
++      {
++	char *inp = inbuf;
++	size_t inleft = sizeof (inbuf) - 1;
++
++	char *outp = outbufbase - i;
++	size_t outleft = i;
++
++	TEST_VERIFY_EXIT (iconv (cd, &inp, &inleft, &outp, &outleft)
++			  == (size_t) -1);
++	TEST_COMPARE (errno, E2BIG);
++
++	TEST_VERIFY_EXIT (iconv (cd, NULL, NULL, NULL, NULL) == 0);
++      }
++  }
++
++  /* Same as before for SS2designation.  */
++  {
++    char inbuf[] = "㴽 \xe3\xb4\xbd";
++
++    for (int i = 0; i < 14; i++)
++      {
++	char *inp = inbuf;
++	size_t inleft = sizeof (inbuf) - 1;
++
++	char *outp = outbufbase - i;
++	size_t outleft = i;
++
++	TEST_VERIFY_EXIT (iconv (cd, &inp, &inleft, &outp, &outleft)
++			  == (size_t) -1);
++	TEST_COMPARE (errno, E2BIG);
++
++	TEST_VERIFY_EXIT (iconv (cd, NULL, NULL, NULL, NULL) == 0);
++      }
++  }
++
++  /* Same as before for SS3designation.  */
++  {
++    char inbuf[] = "劄 \xe5\x8a\x84";
++
++    for (int i = 0; i < 14; i++)
++      {
++	char *inp = inbuf;
++	size_t inleft = sizeof (inbuf) - 1;
++
++	char *outp = outbufbase - i;
++	size_t outleft = i;
++
++	TEST_VERIFY_EXIT (iconv (cd, &inp, &inleft, &outp, &outleft)
++			  == (size_t) -1);
++	TEST_COMPARE (errno, E2BIG);
++
++	TEST_VERIFY_EXIT (iconv (cd, NULL, NULL, NULL, NULL) == 0);
++      }
++  }
++
++  TEST_VERIFY_EXIT (iconv_close (cd) != -1);
++
++  xmunmap (ntf, ntfsize);
++
++  return 0;
++}
++
++#include <support/test-driver.c>
 diff --git a/iconvdata/tst-loading.c b/iconvdata/tst-loading.c
 index e917a6a..a55d24e 100644
 --- a/iconvdata/tst-loading.c
@@ -67243,6 +67409,19 @@ index 0000000..6c66675
 +}
 +
 +#endif /* _NET_INTERNAL_H */
+diff --git a/inet/netgroup.h b/inet/netgroup.h
+index f3797a6..fa17327 100644
+--- a/inet/netgroup.h
++++ b/inet/netgroup.h
+@@ -26,7 +26,7 @@
+ struct name_list
+ {
+   struct name_list *next;
+-  char name[0];
++  char name[];
+ };
+ 
+ 
 diff --git a/inet/netinet/in.h b/inet/netinet/in.h
 index c76ad16..f09eb5d 100644
 --- a/inet/netinet/in.h
@@ -136127,13 +136306,34 @@ index 3811b44..a3d1014 100644
  
        /* The byte past the end of the last copied block is the next
 diff --git a/nscd/netgroupcache.c b/nscd/netgroupcache.c
-index 70cf9c1..5262d5e 100644
+index 70cf9c1..e5fa919 100644
 --- a/nscd/netgroupcache.c
 +++ b/nscd/netgroupcache.c
-@@ -65,6 +65,49 @@ struct dataset
+@@ -21,8 +21,10 @@
+ #include <errno.h>
+ #include <libintl.h>
+ #include <stdbool.h>
++#include <stdlib.h>
+ #include <unistd.h>
+ #include <sys/mman.h>
++#include <scratch_buffer.h>
+ 
+ #include "../inet/netgroup.h"
+ #include "nscd.h"
+@@ -65,11 +67,131 @@ struct dataset
    char strdata[0];
  };
  
++/* Send a notfound response to FD.  Always returns -1 to indicate an
++   ephemeral error.  */
++static time_t
++send_notfound (int fd)
++{
++  if (fd != -1)
++    TEMP_FAILURE_RETRY (send (fd, &notfound, sizeof (notfound), MSG_NOSIGNAL));
++  return -1;
++}
++
 +/* Sends a notfound message and prepares a notfound dataset to write to the
 +   cache.  Returns true if there was enough memory to allocate the dataset and
 +   returns the dataset in DATASETP, total bytes to write in TOTALP and the
@@ -136152,8 +136352,7 @@ index 70cf9c1..5262d5e 100644
 +  total = sizeof (notfound);
 +  timeout = time (NULL) + db->negtimeout;
 +
-+  if (fd != -1)
-+    TEMP_FAILURE_RETRY (send (fd, &notfound, total, MSG_NOSIGNAL));
++  send_notfound (fd);
 +
 +  dataset = mempool_alloc (db, sizeof (struct dataset) + req->key_len, 1);
 +  /* If we cannot permanently store the result, so be it.  */
@@ -136178,9 +136377,83 @@ index 70cf9c1..5262d5e 100644
 +  return cacheable;
 +}
  
++struct addgetnetgrentX_scratch
++{
++  /* This is the result that the caller should use.  It can be NULL,
++     point into buffer, or it can be in the cache.  */
++  struct dataset *dataset;
++
++  struct scratch_buffer buffer;
++
++  /* Used internally in addgetnetgrentX as a staging area.  */
++  struct scratch_buffer tmp;
++
++  /* Number of bytes in buffer that are actually used.  */
++  size_t buffer_used;
++};
++
++static void
++addgetnetgrentX_scratch_init (struct addgetnetgrentX_scratch *scratch)
++{
++  scratch->dataset = NULL;
++  scratch_buffer_init (&scratch->buffer);
++  scratch_buffer_init (&scratch->tmp);
++
++  /* Reserve space for the header.  */
++  scratch->buffer_used = sizeof (struct dataset);
++  static_assert (sizeof (struct dataset) < sizeof (scratch->tmp.__space),
++		 "initial buffer space");
++  memset (scratch->tmp.data, 0, sizeof (struct dataset));
++}
++
++static void
++addgetnetgrentX_scratch_free (struct addgetnetgrentX_scratch *scratch)
++{
++  scratch_buffer_free (&scratch->buffer);
++  scratch_buffer_free (&scratch->tmp);
++}
++
++/* Copy LENGTH bytes from S into SCRATCH.  Returns NULL if SCRATCH
++   could not be resized, otherwise a pointer to the copy.  */
++static char *
++addgetnetgrentX_append_n (struct addgetnetgrentX_scratch *scratch,
++			  const char *s, size_t length)
++{
++  while (true)
++    {
++      size_t remaining = scratch->buffer.length - scratch->buffer_used;
++      if (remaining >= length)
++	break;
++      if (!scratch_buffer_grow_preserve (&scratch->buffer))
++	return NULL;
++    }
++  char *copy = scratch->buffer.data + scratch->buffer_used;
++  memcpy (copy, s, length);
++  scratch->buffer_used += length;
++  return copy;
++}
++
++/* Copy S into SCRATCH, including its null terminator.  Returns false
++   if SCRATCH could not be resized.  */
++static bool
++addgetnetgrentX_append (struct addgetnetgrentX_scratch *scratch, const char *s)
++{
++  if (s == NULL)
++    s = "";
++  return addgetnetgrentX_append_n (scratch, s, strlen (s) + 1) != NULL;
++}
++
++/* Caller must initialize and free *SCRATCH.  If the return value is
++   negative, this function has sent a notfound response.  */
  static time_t
  addgetnetgrentX (struct database_dyn *db, int fd, request_header *req,
-@@ -84,6 +127,7 @@ addgetnetgrentX (struct database_dyn *db, int fd, request_header *req,
+ 		 const char *key, uid_t uid, struct hashentry *he,
+-		 struct datahead *dh, struct dataset **resultp)
++		 struct datahead *dh, struct addgetnetgrentX_scratch *scratch)
+ {
+   if (__builtin_expect (debug_level > 0, 0))
+     {
+@@ -84,62 +206,28 @@ addgetnetgrentX (struct database_dyn *db, int fd, request_header *req,
    struct dataset *dataset;
    bool cacheable = false;
    ssize_t total;
@@ -136188,15 +136461,21 @@ index 70cf9c1..5262d5e 100644
  
    char *key_copy = NULL;
    struct __netgrent data;
-@@ -91,7 +135,6 @@ addgetnetgrentX (struct database_dyn *db, int fd, request_header *req,
-   size_t buffilled = sizeof (*dataset);
-   char *buffer = NULL;
+-  size_t buflen = MAX (1024, sizeof (*dataset) + req->key_len);
+-  size_t buffilled = sizeof (*dataset);
+-  char *buffer = NULL;
    size_t nentries = 0;
 -  bool use_malloc = false;
    size_t group_len = strlen (key) + 1;
-   union
-   {
-@@ -103,40 +146,13 @@ addgetnetgrentX (struct database_dyn *db, int fd, request_header *req,
+-  union
+-  {
+-    struct name_list elem;
+-    char mem[sizeof (struct name_list) + group_len];
+-  } first_needed;
++  struct name_list *first_needed
++    = alloca (sizeof (struct name_list) + group_len);
+ 
+   if (netgroup_database == NULL
        && __nss_database_lookup ("netgroup", NULL, NULL, &netgroup_database))
      {
        /* No such service.  */
@@ -136229,18 +136508,24 @@ index 70cf9c1..5262d5e 100644
 -	  cacheable = true;
 -	}
 -
+-      goto writeout;
 +      cacheable = do_notfound (db, fd, req, key, &dataset, &total, &timeout,
 +			       &key_copy);
-       goto writeout;
++      goto maybe_cache_add;
      }
  
    memset (&data, '\0', sizeof (data));
 -  buffer = alloca (buflen);
-+  buffer = xmalloc (buflen);
-   first_needed.elem.next = &first_needed.elem;
-   memcpy (first_needed.elem.name, key, group_len);
-   data.needed_groups = &first_needed.elem;
-@@ -167,6 +183,7 @@ addgetnetgrentX (struct database_dyn *db, int fd, request_header *req,
+-  first_needed.elem.next = &first_needed.elem;
+-  memcpy (first_needed.elem.name, key, group_len);
+-  data.needed_groups = &first_needed.elem;
++  first_needed->next = first_needed;
++  memcpy (first_needed->name, key, group_len);
++  data.needed_groups = first_needed;
+ 
+   while (data.needed_groups != NULL)
+     {
+@@ -167,6 +255,7 @@ addgetnetgrentX (struct database_dyn *db, int fd, request_header *req,
  
  	  if (status == NSS_STATUS_SUCCESS)
  	    {
@@ -136248,57 +136533,42 @@ index 70cf9c1..5262d5e 100644
  	      union
  	      {
  		enum nss_status (*f) (struct __netgrent *, char *, size_t,
-@@ -179,11 +196,7 @@ addgetnetgrentX (struct database_dyn *db, int fd, request_header *req,
+@@ -178,12 +267,8 @@ addgetnetgrentX (struct database_dyn *db, int fd, request_header *req,
+ 		while (1)
  		  {
  		    int e;
- 		    status = getfct.f (&data, buffer + buffilled,
+-		    status = getfct.f (&data, buffer + buffilled,
 -				       buflen - buffilled, &e);
 -		    if (status == NSS_STATUS_RETURN)
 -		      /* This was the last one for this group.  Look
 -			 at next group if available.  */
 -		      break;
-+				       buflen - buffilled - req->key_len, &e);
++		    status = getfct.f (&data, scratch->tmp.data,
++				       scratch->tmp.length, &e);
  		    if (status == NSS_STATUS_SUCCESS)
  		      {
  			if (data.type == triple_val)
-@@ -192,51 +205,66 @@ addgetnetgrentX (struct database_dyn *db, int fd, request_header *req,
+@@ -191,53 +276,10 @@ addgetnetgrentX (struct database_dyn *db, int fd, request_header *req,
+ 			    const char *nhost = data.val.triple.host;
  			    const char *nuser = data.val.triple.user;
  			    const char *ndomain = data.val.triple.domain;
- 
+-
 -			    if (data.val.triple.host > data.val.triple.user
 -				|| data.val.triple.user > data.val.triple.domain)
-+			    size_t hostlen = strlen (nhost ?: "") + 1;
-+			    size_t userlen = strlen (nuser ?: "") + 1;
-+			    size_t domainlen = strlen (ndomain ?: "") + 1;
-+
-+			    if (nhost == NULL || nuser == NULL || ndomain == NULL
-+				|| nhost > nuser || nuser > ndomain)
- 			      {
+-			      {
 -				const char *last = MAX (nhost,
 -							MAX (nuser, ndomain));
 -				size_t bufused = (last + strlen (last) + 1
 -						  - buffer);
-+				const char *last = nhost;
-+				if (last == NULL
-+				    || (nuser != NULL && nuser > last))
-+				  last = nuser;
-+				if (last == NULL
-+				    || (ndomain != NULL && ndomain > last))
-+				  last = ndomain;
-+
-+				size_t bufused
-+				  = (last == NULL
-+				     ? buffilled
-+				     : last + strlen (last) + 1 - buffer);
- 
- 				/* We have to make temporary copies.  */
+-
+-				/* We have to make temporary copies.  */
 -				size_t hostlen = strlen (nhost) + 1;
 -				size_t userlen = strlen (nuser) + 1;
 -				size_t domainlen = strlen (ndomain) + 1;
- 				size_t needed = hostlen + userlen + domainlen;
- 
- 				if (buflen - req->key_len - bufused < needed)
- 				  {
+-				size_t needed = hostlen + userlen + domainlen;
+-
+-				if (buflen - req->key_len - bufused < needed)
+-				  {
 -				    size_t newsize = MAX (2 * buflen,
 -							  buflen + 2 * needed);
 -				    if (use_malloc || newsize > 1024 * 1024)
@@ -136314,51 +136584,29 @@ index 70cf9c1..5262d5e 100644
 -				      }
 -				    else
 -				      extend_alloca (buffer, buflen, newsize);
-+				    buflen += MAX (buflen, 2 * needed);
-+				    /* Save offset in the old buffer.  We don't
-+				       bother with the NULL check here since
-+				       we'll do that later anyway.  */
-+				    size_t nhostdiff = nhost - buffer;
-+				    size_t nuserdiff = nuser - buffer;
-+				    size_t ndomaindiff = ndomain - buffer;
-+
-+				    char *newbuf = xrealloc (buffer, buflen);
-+				    /* Fix up the triplet pointers into the new
-+				       buffer.  */
-+				    nhost = (nhost ? newbuf + nhostdiff
-+					     : NULL);
-+				    nuser = (nuser ? newbuf + nuserdiff
-+					     : NULL);
-+				    ndomain = (ndomain ? newbuf + ndomaindiff
-+					       : NULL);
-+				    buffer = newbuf;
- 				  }
- 
- 				nhost = memcpy (buffer + bufused,
+-				  }
+-
+-				nhost = memcpy (buffer + bufused,
 -						nhost, hostlen);
-+						nhost ?: "", hostlen);
- 				nuser = memcpy ((char *) nhost + hostlen,
+-				nuser = memcpy ((char *) nhost + hostlen,
 -						nuser, userlen);
-+						nuser ?: "", userlen);
- 				ndomain = memcpy ((char *) nuser + userlen,
+-				ndomain = memcpy ((char *) nuser + userlen,
 -						  ndomain, domainlen);
-+						  ndomain ?: "", domainlen);
- 			      }
- 
- 			    char *wp = buffer + buffilled;
+-			      }
+-
+-			    char *wp = buffer + buffilled;
 -			    wp = stpcpy (wp, nhost) + 1;
 -			    wp = stpcpy (wp, nuser) + 1;
 -			    wp = stpcpy (wp, ndomain) + 1;
-+			    wp = memmove (wp, nhost ?: "", hostlen);
-+			    wp += hostlen;
-+			    wp = memmove (wp, nuser ?: "", userlen);
-+			    wp += userlen;
-+			    wp = memmove (wp, ndomain ?: "", domainlen);
-+			    wp += domainlen;
- 			    buffilled = wp - buffer;
+-			    buffilled = wp - buffer;
++			    if (!(addgetnetgrentX_append (scratch, nhost)
++				  && addgetnetgrentX_append (scratch, nuser)
++				  && addgetnetgrentX_append (scratch, ndomain)))
++			      return send_notfound (fd);
  			    ++nentries;
  			  }
-@@ -287,21 +315,18 @@ addgetnetgrentX (struct database_dyn *db, int fd, request_header *req,
+ 			else
+@@ -287,21 +329,18 @@ addgetnetgrentX (struct database_dyn *db, int fd, request_header *req,
  			      }
  			  }
  		      }
@@ -136377,8 +136625,8 @@ index 70cf9c1..5262d5e 100644
 -			  }
 -			else
 -			  extend_alloca (buffer, buflen, newsize);
-+			buflen *= 2;
-+			buffer = xrealloc (buffer, buflen);
++			if (!scratch_buffer_grow (&scratch->tmp))
++			  return send_notfound (fd);
  		      }
 +		    else if (status == NSS_STATUS_RETURN
 +			     || status == NSS_STATUS_NOTFOUND
@@ -136390,23 +136638,31 @@ index 70cf9c1..5262d5e 100644
  		  }
  
  	      enum nss_status (*endfct) (struct __netgrent *);
-@@ -317,17 +342,23 @@ addgetnetgrentX (struct database_dyn *db, int fd, request_header *req,
+@@ -317,26 +356,35 @@ addgetnetgrentX (struct database_dyn *db, int fd, request_header *req,
  	}
      }
  
+-  total = buffilled;
 +  /* No results.  Return a failure and write out a notfound record in the
 +     cache.  */
 +  if (!found)
 +    {
 +      cacheable = do_notfound (db, fd, req, key, &dataset, &total, &timeout,
 +			       &key_copy);
-+      goto writeout;
++      goto maybe_cache_add;
 +    }
 +
-   total = buffilled;
++  /* Capture the result size without the key appended.   */
++  total = scratch->buffer_used;
++
++  /* Make a copy of the key.  The scratch buffer must not move after
++     this point.  */
++  key_copy = addgetnetgrentX_append_n (scratch, key, req->key_len);
++  if (key_copy == NULL)
++    return send_notfound (fd);
  
    /* Fill in the dataset.  */
-   dataset = (struct dataset *) buffer;
+-  dataset = (struct dataset *) buffer;
 -  dataset->head.allocsize = total + req->key_len;
 -  dataset->head.recsize = total - offsetof (struct dataset, resp);
 -  dataset->head.notfound = false;
@@ -136414,6 +136670,7 @@ index 70cf9c1..5262d5e 100644
 -  dataset->head.usable = true;
 -  dataset->head.ttl = db->postimeout;
 -  timeout = dataset->head.timeout = time (NULL) + dataset->head.ttl;
++  dataset = scratch->buffer.data;
 +  timeout = datahead_init_pos (&dataset->head, total + req->key_len,
 +			       total - offsetof (struct dataset, resp),
 +			       he == NULL ? 0 : dh->nreloads + 1,
@@ -136421,17 +136678,84 @@ index 70cf9c1..5262d5e 100644
  
    dataset->resp.version = NSCD_VERSION;
    dataset->resp.found = 1;
-@@ -436,8 +467,7 @@ addgetnetgrentX (struct database_dyn *db, int fd, request_header *req,
+   dataset->resp.nresults = nentries;
+-  dataset->resp.result_len = buffilled - sizeof (*dataset);
+-
+-  assert (buflen - buffilled >= req->key_len);
+-  key_copy = memcpy (buffer + buffilled, key, req->key_len);
+-  buffilled += req->key_len;
++  dataset->resp.result_len = total - sizeof (*dataset);
+ 
+   /* Now we can determine whether on refill we have to create a new
+      record or not.  */
+@@ -367,7 +415,7 @@ addgetnetgrentX (struct database_dyn *db, int fd, request_header *req,
+     if (__builtin_expect (newp != NULL, 1))
+       {
+ 	/* Adjust pointer into the memory block.  */
+-	key_copy = (char *) newp + (key_copy - buffer);
++	key_copy = (char *) newp + (key_copy - (char *) dataset);
+ 
+ 	dataset = memcpy (newp, dataset, total + req->key_len);
+ 	cacheable = true;
+@@ -379,40 +427,12 @@ addgetnetgrentX (struct database_dyn *db, int fd, request_header *req,
+   }
+ 
+   if (he == NULL && fd != -1)
+-    {
+-      /* We write the dataset before inserting it to the database
+-	 since while inserting this thread might block and so would
+-	 unnecessarily let the receiver wait.  */
+-    writeout:
+-#ifdef HAVE_SENDFILE
+-      if (__builtin_expect (db->mmap_used, 1) && cacheable)
+-	{
+-	  assert (db->wr_fd != -1);
+-	  assert ((char *) &dataset->resp > (char *) db->data);
+-	  assert ((char *) dataset - (char *) db->head + total
+-		  <= (sizeof (struct database_pers_head)
+-		      + db->head->module * sizeof (ref_t)
+-		      + db->head->data_size));
+-# ifndef __ASSUME_SENDFILE
+-	  ssize_t written =
+-# endif
+-	    sendfileall (fd, db->wr_fd, (char *) &dataset->resp
+-			 - (char *) db->head, dataset->head.recsize);
+-# ifndef __ASSUME_SENDFILE
+-	  if (written == -1 && errno == ENOSYS)
+-	    goto use_write;
+-# endif
+-	}
+-      else
+-#endif
+-	{
+-#if defined HAVE_SENDFILE && !defined __ASSUME_SENDFILE
+-	use_write:
+-#endif
+-	  writeall (fd, &dataset->resp, dataset->head.recsize);
+-	}
+-    }
++    /* We write the dataset before inserting it to the database since
++       while inserting this thread might block and so would
++       unnecessarily let the receiver wait.  */
++      writeall (fd, &dataset->resp, dataset->head.recsize);
+ 
++ maybe_cache_add:
+   if (cacheable)
+     {
+       /* If necessary, we also propagate the data to disk.  */
+@@ -436,10 +456,7 @@ addgetnetgrentX (struct database_dyn *db, int fd, request_header *req,
      }
  
   out:
 -  if (use_malloc)
 -    free (buffer);
-+  free (buffer);
+-
+-  *resultp = dataset;
++  scratch->dataset = dataset;
  
-   *resultp = dataset;
- 
-@@ -452,7 +482,7 @@ addinnetgrX (struct database_dyn *db, int fd, request_header *req,
+   return timeout;
+ }
+@@ -452,7 +469,7 @@ addinnetgrX (struct database_dyn *db, int fd, request_header *req,
  {
    const char *group = key;
    key = (char *) rawmemchr (key, '\0') + 1;
@@ -136440,25 +136764,65 @@ index 70cf9c1..5262d5e 100644
    const char *host = *key++ ? key : NULL;
    if (host != NULL)
      key = (char *) rawmemchr (key, '\0') + 1;
-@@ -504,12 +534,12 @@ addinnetgrX (struct database_dyn *db, int fd, request_header *req,
-       dataset = &dataset_mem;
+@@ -460,6 +477,9 @@ addinnetgrX (struct database_dyn *db, int fd, request_header *req,
+   if (user != NULL)
+     key = (char *) rawmemchr (key, '\0') + 1;
+   const char *domain = *key++ ? key : NULL;
++  struct addgetnetgrentX_scratch scratch;
++
++  addgetnetgrentX_scratch_init (&scratch);
+ 
+   if (__builtin_expect (debug_level > 0, 0))
+     {
+@@ -485,7 +505,10 @@ addinnetgrX (struct database_dyn *db, int fd, request_header *req,
+ 	  .key_len = group_len
+ 	};
+       timeout = addgetnetgrentX (db, -1, &req_get, group, uid, NULL, NULL,
+-				 &result);
++				 &scratch);
++      result = scratch.dataset;
++      if (timeout < 0)
++	goto out;
+     }
+ 
+   struct indataset
+@@ -496,24 +519,26 @@ addinnetgrX (struct database_dyn *db, int fd, request_header *req,
+       = (struct indataset *) mempool_alloc (db,
+ 					    sizeof (*dataset) + req->key_len,
+ 					    1);
+-  struct indataset dataset_mem;
+   bool cacheable = true;
+   if (__builtin_expect (dataset == NULL, 0))
+     {
+       cacheable = false;
+-      dataset = &dataset_mem;
++      /* The alloca is safe because nscd_run_worker verfies that
++	 key_len is not larger than MAXKEYLEN.  */
++      dataset = alloca (sizeof (*dataset) + req->key_len);
      }
  
 -  dataset->head.allocsize = sizeof (*dataset) + req->key_len;
 -  dataset->head.recsize = sizeof (innetgroup_response_header);
-+  datahead_init_pos (&dataset->head, sizeof (*dataset) + req->key_len,
-+		     sizeof (innetgroup_response_header),
-+		     he == NULL ? 0 : dh->nreloads + 1, result->head.ttl);
-+  /* Set the notfound status and timeout based on the result from
-+     getnetgrent.  */
-   dataset->head.notfound = result->head.notfound;
+-  dataset->head.notfound = result->head.notfound;
 -  dataset->head.nreloads = he == NULL ? 0 : (dh->nreloads + 1);
 -  dataset->head.usable = true;
 -  dataset->head.ttl = result->head.ttl;
++  datahead_init_pos (&dataset->head, sizeof (*dataset) + req->key_len,
++		     sizeof (innetgroup_response_header),
++		     he == NULL ? 0 : dh->nreloads + 1,
++		     result == NULL ? db->negtimeout : result->head.ttl);
++  /* Set the notfound status and timeout based on the result from
++     getnetgrent.  */
++  dataset->head.notfound = result == NULL || result->head.notfound;
    dataset->head.timeout = timeout;
  
    dataset->resp.version = NSCD_VERSION;
-@@ -527,15 +557,19 @@ addinnetgrX (struct database_dyn *db, int fd, request_header *req,
+-  dataset->resp.found = result->resp.found;
++  dataset->resp.found = result != NULL && result->resp.found;
+   /* Until we find a matching entry the result is 0.  */
+   dataset->resp.result = 0;
+ 
+@@ -527,15 +552,19 @@ addinnetgrX (struct database_dyn *db, int fd, request_header *req,
  	{
  	  bool success = true;
  
@@ -136481,15 +136845,118 @@ index 70cf9c1..5262d5e 100644
  	    {
  	      dataset->resp.result = 1;
  	      break;
-@@ -552,6 +586,8 @@ addinnetgrX (struct database_dyn *db, int fd, request_header *req,
+@@ -552,44 +581,21 @@ addinnetgrX (struct database_dyn *db, int fd, request_header *req,
        dh->timeout = timeout;
        dh->ttl = dataset->head.ttl;
        ++dh->nreloads;
+-      return timeout;
 +      if (cacheable)
-+	pthread_rwlock_unlock (&db->lock);
-       return timeout;
++        pthread_rwlock_unlock (&db->lock);
++      goto out;
      }
  
+-  if (he == NULL)
++  /* addgetnetgrentX may have already sent a notfound response.  Do
++     not send another one.  */
++  if (he == NULL && dataset->resp.found)
+     {
+       /* We write the dataset before inserting it to the database
+ 	 since while inserting this thread might block and so would
+ 	 unnecessarily let the receiver wait.  */
+-       assert (fd != -1);
++      assert (fd != -1);
+ 
+-#ifdef HAVE_SENDFILE
+-      if (__builtin_expect (db->mmap_used, 1) && cacheable)
+-	{
+-	  assert (db->wr_fd != -1);
+-	  assert ((char *) &dataset->resp > (char *) db->data);
+-	  assert ((char *) dataset - (char *) db->head + sizeof (*dataset)
+-		  <= (sizeof (struct database_pers_head)
+-		      + db->head->module * sizeof (ref_t)
+-		      + db->head->data_size));
+-# ifndef __ASSUME_SENDFILE
+-	  ssize_t written =
+-# endif
+-	    sendfileall (fd, db->wr_fd,
+-			 (char *) &dataset->resp - (char *) db->head,
+-			 sizeof (innetgroup_response_header));
+-# ifndef __ASSUME_SENDFILE
+-	  if (written == -1 && errno == ENOSYS)
+-	    goto use_write;
+-# endif
+-	}
+-      else
+-	{
+-# ifndef __ASSUME_SENDFILE
+-	use_write:
+-# endif
+-#endif
+-	  writeall (fd, &dataset->resp, sizeof (innetgroup_response_header));
+-	}
++      writeall (fd, &dataset->resp, sizeof (innetgroup_response_header));
+     }
+ 
+   if (cacheable)
+@@ -615,17 +621,31 @@ addinnetgrX (struct database_dyn *db, int fd, request_header *req,
+ 	dh->usable = false;
+     }
+ 
++ out:
++  addgetnetgrentX_scratch_free (&scratch);
+   return timeout;
+ }
+ 
+ 
++static time_t
++addgetnetgrentX_ignore (struct database_dyn *db, int fd, request_header *req,
++			const char *key, uid_t uid, struct hashentry *he,
++			struct datahead *dh)
++{
++  struct addgetnetgrentX_scratch scratch;
++  addgetnetgrentX_scratch_init (&scratch);
++  time_t timeout = addgetnetgrentX (db, fd, req, key, uid, he, dh, &scratch);
++  addgetnetgrentX_scratch_free (&scratch);
++  if (timeout < 0)
++    timeout = 0;
++  return timeout;
++}
++
+ void
+ addgetnetgrent (struct database_dyn *db, int fd, request_header *req,
+ 		void *key, uid_t uid)
+ {
+-  struct dataset *ignore;
+-
+-  addgetnetgrentX (db, fd, req, key, uid, NULL, NULL, &ignore);
++  addgetnetgrentX_ignore (db, fd, req, key, uid, NULL, NULL);
+ }
+ 
+ 
+@@ -638,10 +658,8 @@ readdgetnetgrent (struct database_dyn *db, struct hashentry *he,
+       .type = GETNETGRENT,
+       .key_len = he->len
+     };
+-  struct dataset *ignore;
+-
+-  return addgetnetgrentX (db, -1, &req, db->data + he->key, he->owner, he, dh,
+-			  &ignore);
++  return addgetnetgrentX_ignore
++    (db, -1, &req, db->data + he->key, he->owner, he, dh);
+ }
+ 
+ 
+@@ -663,5 +681,9 @@ readdinnetgr (struct database_dyn *db, struct hashentry *he,
+       .key_len = he->len
+     };
+ 
+-  return addinnetgrX (db, -1, &req, db->data + he->key, he->owner, he, dh);
++  time_t timeout = addinnetgrX (db, -1, &req, db->data + he->key, he->owner,
++				he, dh);
++  if (timeout < 0)
++    timeout = 0;
++  return timeout;
+ }
 diff --git a/nscd/nscd-client.h b/nscd/nscd-client.h
 index aef76e8..6c93972 100644
 --- a/nscd/nscd-client.h

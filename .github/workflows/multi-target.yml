@@ -44,6 +44,7 @@ on:
 # explicit grant: org default token is read-only and called workflows cannot elevate
 permissions:
   contents: write
+  actions: read
 
 jobs:
   # Get sources cache key first

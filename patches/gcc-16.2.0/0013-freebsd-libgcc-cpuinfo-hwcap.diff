@@ -1,0 +1,20 @@
+diff --git a/libgcc/config/aarch64/cpuinfo.c b/libgcc/config/aarch64/cpuinfo.c
+--- a/libgcc/config/aarch64/cpuinfo.c
++++ b/libgcc/config/aarch64/cpuinfo.c
+@@ -34,6 +34,10 @@
+ #if __has_include(<sys/auxv.h>)
+ #include <sys/auxv.h>
+ 
++/* FreeBSD has sys/auxv.h without getauxval and without the Linux header
++   that comes with the constants.  */
++#if __has_include(<asm/hwcap.h>)
++
+ /* The following struct is ABI-correct description of the 2nd argument for an
+    ifunc resolver as per SYSVABI spec (see link below).  It is safe to extend
+    it with new fields.  The ifunc resolver implementations must always check
+@@ -258,4 +262,5 @@
+ #undef getCPUFeature
+ #undef setCPUFeature
+ }
++#endif /* __has_include(<asm/hwcap.h>)  */
+ #endif /* __has_include(<sys/auxv.h>)  */

@@ -87,9 +87,12 @@ LDFLAGS_BUILDID_TARGET = $(LDFLAGS_BUILDID)
 endif
 
 XGCC_DIR = $(CURDIR)/obj_gcc/gcc
-XGCC = $(CCACHE) $(XGCC_DIR)/xgcc$(EXE_EXT) -B $(XGCC_DIR) -B $(SYSROOT_LIBDIR) -B $(XBINUTILS_DIR)
-XCPP = $(XGCC_DIR)/cpp$(EXE_EXT) -B $(XGCC_DIR) -B $(SYSROOT_LIBDIR) -B $(XBINUTILS_DIR)
-XGXX = $(CCACHE) $(XGCC_DIR)/xg++$(EXE_EXT) -B $(XGCC_DIR) -B $(SYSROOT_LIBDIR) -B $(XBINUTILS_DIR)
+# The -B directory of the sysroot library directory in the commands of the
+# build compilers. The glibc build leaves it out, see FULL_GLIBC_CONFIG.
+XGCC_SYSROOT_B = -B $(SYSROOT_LIBDIR)
+XGCC = $(CCACHE) $(XGCC_DIR)/xgcc$(EXE_EXT) -B $(XGCC_DIR) $(XGCC_SYSROOT_B) -B $(XBINUTILS_DIR)
+XCPP = $(XGCC_DIR)/cpp$(EXE_EXT) -B $(XGCC_DIR) $(XGCC_SYSROOT_B) -B $(XBINUTILS_DIR)
+XGXX = $(CCACHE) $(XGCC_DIR)/xg++$(EXE_EXT) -B $(XGCC_DIR) $(XGCC_SYSROOT_B) -B $(XBINUTILS_DIR)
 XAS = $(CURDIR)/obj_binutils/gas/as-new$(EXE_EXT)
 XLD = $(CURDIR)/obj_binutils/ld/ld-new$(EXE_EXT)
 XGPROF = $(CURDIR)/obj_binutils/gprof/gprof$(EXE_EXT)
@@ -309,6 +312,15 @@ GCC_CONFIG_FOR_TARGET += --enable-initfini-array
 # use __stack_chk_fail_local
 GCC_CONFIG_FOR_TARGET += --disable-libssp
 
+# i386 code with the stack protector on calls __stack_chk_fail_local, which
+# musl has in libc.a only. The compiler adds libssp_nonshared, which has it,
+# for an explicit -fstack-protector option only, so with the protector on by
+# default no program links. The default stays off for these targets; an
+# explicit -fstack-protector-strong works.
+ifneq ($(filter i486% i586% i686%,$(TARGET)),)
+SSP_CONFIG = --disable-default-ssp
+endif
+
 # musl doesn't use symbol versioning
 GCC_CONFIG_FOR_TARGET += --disable-symvers
 
@@ -488,6 +500,23 @@ else
 IFUNC_CONFIG :=
 endif
 
+# GCC emits its ELF TLS access sequences whenever the configure is given
+# --enable-tls, and the COFF assembler and linker of mingw targets reject them.
+# Only the i386 backend implements the native Windows TLS (GCC 14.3 and up);
+# the other mingw combinations emulate the TLS variables in libgcc, so the
+# option is left out there and the configure probe decides.
+GCC_VERSION_MAJOR := $(word 1,$(subst ., ,$(GCC_VER)))
+GCC_VERSION_MINOR := $(word 2,$(subst ., ,$(GCC_VER)))
+GCC_WIN_TLS := $(shell [ $(GCC_VERSION_MAJOR) -gt 14 -o \( $(GCC_VERSION_MAJOR) -eq 14 -a $(GCC_VERSION_MINOR) -ge 3 \) ] && echo --enable-tls)
+
+ifeq ($(MINGW_SRCDIR),)
+TLS_CONFIG := --enable-tls
+else ifneq ($(findstring x86_64,$(TARGET))$(findstring i686,$(TARGET)),)
+TLS_CONFIG := $(GCC_WIN_TLS)
+else
+TLS_CONFIG :=
+endif
+
 GCC_CONFIG := --enable-languages=c,c++ \
 	--enable-checking=release \
 	--disable-libmudflap --disable-libsanitizer \
@@ -498,7 +527,7 @@ GCC_CONFIG := --enable-languages=c,c++ \
 	--disable-libquadmath --disable-libquadmath-support \
 	--enable-libstdcxx-filesystem-ts=yes \
 	$(THREADS_CONFIG) \
-	--enable-tls \
+	$(TLS_CONFIG) \
 	$(PIE_CONFIG) \
 	$(SSP_CONFIG) \
 	--disable-decimal-float \
@@ -748,6 +777,11 @@ TARGET_RC_FOR_BUILD = $(TARGET)-windres$(EXE_EXT)
 TARGET_DLLTOOL_FOR_BUILD = $(TARGET)-dlltool$(EXE_EXT)
 endif
 
+# GCC 16 links libatomic into every link through a linker script that the
+# libatomic build installs. The libc is linked before that build runs, so
+# its build uses a compiler command that turns the automatic link off.
+LIBC_CC_FOR_BUILD = $(TARGET_CC_FOR_BUILD) $(shell [ $(GCC_VERSION_MAJOR) -ge 16 ] && echo -fno-link-libatomic)
+
 GCC_MAKE_ARGS += GCC_FOR_TARGET="$(TARGET_CC_FOR_BUILD)" \
 	AR_FOR_TARGET="$(TARGET_AR_FOR_BUILD)" \
 	AS_FOR_TARGET="$(TARGET_AS_FOR_BUILD)" \
@@ -759,11 +793,20 @@ GCC_MAKE_ARGS += GCC_FOR_TARGET="$(TARGET_CC_FOR_BUILD)" \
 	READELF_FOR_TARGET="$(TARGET_READELF_FOR_BUILD)" \
 	STRIP_FOR_TARGET="$(TARGET_STRIP_FOR_BUILD)"
 
-FULL_MUSL_CONFIG += CC="$(TARGET_CC_FOR_BUILD)" \
+FULL_MUSL_CONFIG += CC="$(LIBC_CC_FOR_BUILD)" \
 	LIBCC="../obj_gcc/$(TARGET)/libgcc/libgcc.a" \
 	AR="$(TARGET_AR_FOR_BUILD)" RANLIB="$(TARGET_RANLIB_FOR_BUILD)"
 
-FULL_GLIBC_CONFIG += CC="$(TARGET_CC_FOR_BUILD)" \
+# glibc names the -B directories of its build tree on the link command of
+# every library, libpthread first the nptl/ directory whose crti.o and crtn.o
+# initialise the threads library (glibc before 2.34), the others csu/. The
+# driver takes the start-up files from the first -B directory that has them,
+# so the -B directory of the sysroot library directory, which holds the
+# bootstrap crti.o and comes with the compiler command, has to be left out
+# here: linked with it, libpthread lacks its initialisation and every
+# dynamically linked program crashes in pthread_create. The build sysroot
+# keeps the directory in the search, after the ones glibc names.
+FULL_GLIBC_CONFIG += CC="$(strip $(subst $(XGCC_SYSROOT_B), ,$(LIBC_CC_FOR_BUILD)))" \
 	CXX="$(TARGET_CXX_FOR_BUILD)" \
 	CPP="$(TARGET_CPP_FOR_BUILD)" CPPFLAGS="-I$(SYSROOT_INCLUDEDIR)" \
 	LD="$(TARGET_LD_FOR_BUILD)" LDFLAGS="-L$(SYSROOT_LIBDIR) $(LDFLAGS_FOR_TARGET)" \
@@ -1122,7 +1165,25 @@ obj_sysroot/.lc_headers: | obj_musl/.lc_configured obj_sysroot
 	touch $@
 endif
 
+# GCC makes its own headers with all-gcc. For limits.h it takes the copy that
+# continues into the limits.h of the system when the build sysroot has one at
+# that time, and the standalone copy, without PATH_MAX and with MB_LEN_MAX 1,
+# otherwise. The libc is built after the compiler, so the standalone copy is
+# what comes out, and for glibc the search order of the compiler reaches it
+# before the limits.h of the libc. With the headers of the libc in the
+# sysroot the rule takes the other copy, so the headers are made again at
+# that point. The fixed headers stay as they are.
+ifneq ($(MINGW_SRCDIR),)
+# the headers of mingw are in the sysroot before all-gcc, see above
 obj_gcc/$(TARGET)/libgcc/libgcc.a: | obj_sysroot/.lc_headers
+else
+obj_gcc/gcc/.lc_headers: | obj_gcc/gcc/.lc_built obj_sysroot/.lc_headers
+	rm -f obj_gcc/gcc/stmp-int-hdrs
+	cd obj_gcc/gcc && $(MAKE) $(MAKE_ARGS) stmp-int-hdrs
+	touch $@
+
+obj_gcc/$(TARGET)/libgcc/libgcc.a: | obj_gcc/gcc/.lc_headers obj_sysroot/.lc_headers
+endif
 	cd obj_gcc && $(MAKE) $(MAKE_ARGS) $(COMMON_MAKE_ARGS) $(GCC_MAKE_ARGS) MAKE="$(MAKE) enable_shared=no $(TOOLCHAIN_MAKE_ARGS)" all-target-libgcc
 
 ifneq ($(MUSL_SRCDIR),)

@@ -1,0 +1,20 @@
+Cast the buffer argument of set_32 in the Mach-O object writer of libiberty
+
+The function takes an unsigned char pointer and index is an array of
+unsigned int. A compiler that makes incompatible pointer types an error
+stops with "passing argument 1 of 'set_32' from incompatible pointer
+type" while building libiberty.
+
+Patch-Source: https://gcc.gnu.org/git/?p=gcc.git;a=patch;h=38757aa88735ab2e511bc428e2407a5a5e9fa0be
+
+--- a/libiberty/simple-object-mach-o.c
++++ b/libiberty/simple-object-mach-o.c
+@@ -1228,7 +1228,7 @@
+       /* Swap the indices, if required.  */
+ 
+       for (i = 0; i < (nsects_in * 4); ++i)
+-	set_32 (&index[i], index[i]);
++	set_32 ((unsigned char *) &index[i], index[i]);
+ 
+       sechdr_offset += sechdrsize;
+ 

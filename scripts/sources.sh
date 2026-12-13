@@ -22,6 +22,17 @@ GetYamlDefault() {
   yq -r ".defaults.${key} // \"\"" "$TARGETS_YAML"
 }
 
+# Get the archive name of a source package. The extension is read from the
+# hash file of the package, because it differs between versions: mpc 1.3.1 is
+# distributed as .tar.gz, 1.4.1 as .tar.xz, and the sparc64 sets of NetBSD
+# changed from tar.xz to tgz with NetBSD 11.
+# Output: "<name>.<ext>", or "<name>" when the package has no hash file
+SourceArchive() {
+  local file
+  file=$(ls "${PROJECT_DIR}/hashes/$1".*.sha1 2>/dev/null | head -1)
+  [ -n "$file" ] && basename "$file" .sha1 || echo "$1"
+}
+
 # Map target to FreeBSD arch
 GetFreeBSDArch() {
   local target="$1"
@@ -35,17 +46,16 @@ GetFreeBSDArch() {
   esac
 }
 
-# Map target to NetBSD arch and extension
-# Output: "arch|ext"
+# Map target to NetBSD arch
 GetNetBSDArch() {
   local target="$1"
   case "$target" in
-  *x86_64* | *amd64*) echo "amd64|tar.xz" ;;
-  *aarch64*) echo "evbarm-aarch64|tar.xz" ;;
-  *mipsel*) echo "evbmips-mipsel|tgz" ;;
-  *powerpc*) echo "evbppc|tgz" ;;
-  *i586* | *i686* | *i386*) echo "i386|tgz" ;;
-  *sparc64*) echo "sparc64|tar.xz" ;;
+  *x86_64* | *amd64*) echo "amd64" ;;
+  *aarch64*) echo "evbarm-aarch64" ;;
+  *mipsel*) echo "evbmips-mipsel" ;;
+  *powerpc*) echo "evbppc" ;;
+  *i586* | *i686* | *i386*) echo "i386" ;;
+  *sparc64*) echo "sparc64" ;;
   esac
 }
 
@@ -77,15 +87,14 @@ GetAllSources() {
   done <<<"$defaults"
 
   # Common sources for all targets (gcc toolchain)
-  # Extensions must match hash files in hashes/ directory
   local sources=()
-  sources+=("gcc-${def_gcc}.tar.xz")
-  sources+=("binutils-${def_binutils}.tar.xz")
-  sources+=("gmp-${def_gmp}.tar.bz2")
-  sources+=("mpc-${def_mpc}.tar.gz")
-  sources+=("mpfr-${def_mpfr}.tar.bz2")
-  sources+=("isl-${def_isl}.tar.bz2")
-  sources+=("zstd-${def_zstd}.tar.gz")
+  sources+=("$(SourceArchive "gcc-${def_gcc}")")
+  sources+=("$(SourceArchive "binutils-${def_binutils}")")
+  sources+=("$(SourceArchive "gmp-${def_gmp}")")
+  sources+=("$(SourceArchive "mpc-${def_mpc}")")
+  sources+=("$(SourceArchive "mpfr-${def_mpfr}")")
+  sources+=("$(SourceArchive "isl-${def_isl}")")
+  sources+=("$(SourceArchive "zstd-${def_zstd}")")
   sources+=("config.sub")
   sources+=("config.guess")
 
@@ -141,41 +150,31 @@ GetAllSources() {
     fi
 
     # NetBSD targets
-    local netbsd_info netbsd_arch netbsd_ext
-    if [ -n "$netbsd_ver" ]; then
-      netbsd_info=$(GetNetBSDArch "$target")
-      if [ -n "$netbsd_info" ]; then
-        netbsd_arch="${netbsd_info%%|*}"
-        netbsd_ext="${netbsd_info##*|}"
-        netbsd_files="$netbsd_files netbsd-${netbsd_ver}-${netbsd_arch}-base.${netbsd_ext}"
-        netbsd_files="$netbsd_files netbsd-${netbsd_ver}-${netbsd_arch}-comp.${netbsd_ext}"
-      fi
-    elif [[ "$target" == *netbsd* ]]; then
-      netbsd_info=$(GetNetBSDArch "$target")
-      if [ -n "$netbsd_info" ]; then
-        netbsd_arch="${netbsd_info%%|*}"
-        netbsd_ext="${netbsd_info##*|}"
-        netbsd_files="$netbsd_files netbsd-${def_netbsd}-${netbsd_arch}-base.${netbsd_ext}"
-        netbsd_files="$netbsd_files netbsd-${def_netbsd}-${netbsd_arch}-comp.${netbsd_ext}"
+    local netbsd_arch
+    if [ -n "$netbsd_ver" ] || [[ "$target" == *netbsd* ]]; then
+      netbsd_arch=$(GetNetBSDArch "$target")
+      if [ -n "$netbsd_arch" ]; then
+        netbsd_files="$netbsd_files $(SourceArchive "netbsd-${netbsd_ver:-$def_netbsd}-${netbsd_arch}-base")"
+        netbsd_files="$netbsd_files $(SourceArchive "netbsd-${netbsd_ver:-$def_netbsd}-${netbsd_arch}-comp")"
       fi
     fi
   done <<<"$targets_data"
 
   # Add linux header if needed
-  [ "$need_linux" = "true" ] && sources+=("linux-${def_linux}.tar.xz")
+  [ "$need_linux" = "true" ] && sources+=("$(SourceArchive "linux-${def_linux}")")
 
   # Add unique versions
   for ver in $(echo "$musl_vers" | tr ' ' '\n' | sort -u); do
-    [ -n "$ver" ] && sources+=("musl-${ver}.tar.gz")
+    [ -n "$ver" ] && sources+=("$(SourceArchive "musl-${ver}")")
   done
   for ver in $(echo "$glibc_vers" | tr ' ' '\n' | sort -u); do
-    [ -n "$ver" ] && sources+=("glibc-${ver}.tar.gz")
+    [ -n "$ver" ] && sources+=("$(SourceArchive "glibc-${ver}")")
   done
   for ver in $(echo "$mingw_vers" | tr ' ' '\n' | sort -u); do
-    [ -n "$ver" ] && sources+=("mingw-w64-${ver}.tar.bz2")
+    [ -n "$ver" ] && sources+=("$(SourceArchive "mingw-w64-${ver}")")
   done
   for ver in $(echo "$gcc_vers" | tr ' ' '\n' | sort -u); do
-    [ -n "$ver" ] && sources+=("gcc-${ver}.tar.xz")
+    [ -n "$ver" ] && sources+=("$(SourceArchive "gcc-${ver}")")
   done
   for file in $(echo "$freebsd_files" | tr ' ' '\n' | sort -u); do
     [ -n "$file" ] && sources+=("$file")
@@ -212,17 +211,16 @@ GetClangSources() {
     esac
   done <<<"$defaults"
 
-  local sources=(
-    "llvm-project-${def_llvm}.src.tar.xz"
-    "musl-${def_musl}.tar.gz"
-    "linux-${def_linux}.tar.xz"
-    "zstd-${def_zstd}.tar.gz"
-    "zlib-${def_zlib}.tar.gz"
-    "libxml2-${def_libxml2}.tar.xz"
-    "mingw-w64-${def_mingw}.tar.bz2"
-    "config.sub"
-    "config.guess"
-  )
+  local sources=()
+  sources+=("$(SourceArchive "llvm-project-${def_llvm}.src")")
+  sources+=("$(SourceArchive "musl-${def_musl}")")
+  sources+=("$(SourceArchive "linux-${def_linux}")")
+  sources+=("$(SourceArchive "zstd-${def_zstd}")")
+  sources+=("$(SourceArchive "zlib-${def_zlib}")")
+  sources+=("$(SourceArchive "libxml2-${def_libxml2}")")
+  sources+=("$(SourceArchive "mingw-w64-${def_mingw}")")
+  sources+=("config.sub")
+  sources+=("config.guess")
   printf '%s\n' "${sources[@]}" | sort -u
 }
 
@@ -278,38 +276,35 @@ GetTargetSources() {
   [ -z "$target" ] && target="$id_or_target"
 
   local sources=()
-  sources+=("gcc-${t_gcc:-$def_gcc}.tar.xz")
-  sources+=("binutils-${def_binutils}.tar.xz")
-  sources+=("gmp-${def_gmp}.tar.bz2")
-  sources+=("mpc-${def_mpc}.tar.gz")
-  sources+=("mpfr-${def_mpfr}.tar.bz2")
-  sources+=("isl-${def_isl}.tar.bz2")
-  sources+=("zstd-${def_zstd}.tar.gz")
+  sources+=("$(SourceArchive "gcc-${t_gcc:-$def_gcc}")")
+  sources+=("$(SourceArchive "binutils-${def_binutils}")")
+  sources+=("$(SourceArchive "gmp-${def_gmp}")")
+  sources+=("$(SourceArchive "mpc-${def_mpc}")")
+  sources+=("$(SourceArchive "mpfr-${def_mpfr}")")
+  sources+=("$(SourceArchive "isl-${def_isl}")")
+  sources+=("$(SourceArchive "zstd-${def_zstd}")")
   sources+=("config.sub")
   sources+=("config.guess")
 
   if [ -n "$t_mingw" ] || [[ "$target" == *mingw* ]]; then
-    sources+=("mingw-w64-${t_mingw:-$def_mingw}.tar.bz2")
+    sources+=("$(SourceArchive "mingw-w64-${t_mingw:-$def_mingw}")")
   elif [ -n "$t_freebsd" ] || [[ "$target" == *freebsd* ]]; then
     local fa
     fa=$(GetFreeBSDArch "$target")
     [ -n "$fa" ] && sources+=("freebsd-${t_freebsd:-$def_freebsd}-${fa}.tar.xz")
   elif [ -n "$t_netbsd" ] || [[ "$target" == *netbsd* ]]; then
-    local na nx
-    local ni
-    ni=$(GetNetBSDArch "$target")
-    if [ -n "$ni" ]; then
-      na="${ni%%|*}"
-      nx="${ni##*|}"
-      sources+=("netbsd-${t_netbsd:-$def_netbsd}-${na}-base.${nx}")
-      sources+=("netbsd-${t_netbsd:-$def_netbsd}-${na}-comp.${nx}")
+    local na
+    na=$(GetNetBSDArch "$target")
+    if [ -n "$na" ]; then
+      sources+=("$(SourceArchive "netbsd-${t_netbsd:-$def_netbsd}-${na}-base")")
+      sources+=("$(SourceArchive "netbsd-${t_netbsd:-$def_netbsd}-${na}-comp")")
     fi
   elif [ -n "$t_glibc" ] || { [[ "$target" == *gnu* || "$target" == *glibc* ]] && [ -z "$t_musl" ]; }; then
-    sources+=("glibc-${t_glibc:-$def_glibc}.tar.gz")
-    sources+=("linux-${def_linux}.tar.xz")
+    sources+=("$(SourceArchive "glibc-${t_glibc:-$def_glibc}")")
+    sources+=("$(SourceArchive "linux-${def_linux}")")
   else
-    sources+=("musl-${t_musl:-$def_musl}.tar.gz")
-    sources+=("linux-${def_linux}.tar.xz")
+    sources+=("$(SourceArchive "musl-${t_musl:-$def_musl}")")
+    sources+=("$(SourceArchive "linux-${def_linux}")")
   fi
 
   printf '%s\n' "${sources[@]}" | sort -u
