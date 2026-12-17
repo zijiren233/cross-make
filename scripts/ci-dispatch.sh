@@ -78,18 +78,22 @@ chunk_state() { # chunk_state <title>
       end' <<<"$RUNS"
 }
 
-# Starts a workflow. Returns the status of gh after the given attempts.
+# Starts a workflow. Returns the status of gh after the given attempts,
+# which lie about 20 seconds apart: the dispatch jobs of a release start
+# their chunks at the same time, and the API asks for a minute once a
+# secondary rate limit is hit.
 trigger() { # trigger <workflow> <ref> <inputs json object> [attempts]
   local kv out attempt
   local args=()
   while IFS= read -r kv; do args+=(-f "$kv"); done \
     < <(jq -r 'to_entries[] | "\(.key)=\(.value)"' <<<"$3")
-  for attempt in $(seq 1 "${4:-3}"); do
+  for attempt in $(seq 1 "${4:-5}"); do
     if out=$(gh workflow run "$1" --repo "$REPO" --ref "$2" ${args[@]+"${args[@]}"} 2>&1); then
       return 0
     fi
     echo "triggering $1 at $2 failed, attempt $attempt: $out" >&2
-    sleep 10
+    # jobs that failed together do not retry together
+    sleep $((15 + RANDOM % 11))
   done
   return 1
 }
