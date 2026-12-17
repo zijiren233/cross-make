@@ -18,7 +18,7 @@ defaults:
   FREEBSD_VER: "14.5"
   NETBSD_VER: "11.1"
   # clang toolchain mode (scripts/build.sh -e clang, litecross/Makefile.clang)
-  LLVM_VER: "23.1.7"
+  LLVM_VER: "23.1.8"
   ZLIB_VER: "1.4"
   LIBXML2_VER: "2.15.4"
 
