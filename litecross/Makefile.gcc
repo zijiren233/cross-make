@@ -653,6 +653,19 @@ if [ -f libc.so.12 ]; then \
 fi
 endef
 
+# GCC 13 and older do not give the LTO plugin to the ar and ranlib of the
+# host; the configure of GCC 14 and later does. Without the plugin, ar
+# cannot read an LTO object, and the configure of MPFR stops with "Link
+# Time Optimisation is not supported" unless a command named gcc-ar is in
+# PATH. The host compiler of a native or a Canadian build exists before
+# the build, so its plugin is given to the two tools here.
+ifneq ($(or $(HOST),$(NATIVE)),)
+HOST_AR_PLUGIN := $(shell [ $(GCC_VERSION_MAJOR) -lt 14 ] && \
+	p=`$(HOST)-gcc$(EXE_EXT) -print-prog-name=liblto_plugin.so`; \
+	[ "$$p" != liblto_plugin.so ] && [ -f "$$p" ] && \
+	$(HOST)-ar$(EXE_EXT) --help 2>&1 | grep -q -- --plugin && echo "--plugin $$p")
+endif
+
 ifeq ($(HOST),)
 # build cross: runs on BUILD, targets TARGET
 obj_gcc/%: export CC:=$(CCACHE) $(CC)
@@ -692,6 +705,8 @@ export CXX_FOR_BUILD:=$(CCACHE) $(CXX)
 obj_gcc/%: export CC:=$(CCACHE) $(HOST)-gcc$(EXE_EXT)
 obj_gcc/%: export CXX:=$(CCACHE) $(HOST)-g++$(EXE_EXT)
 obj_gcc/%: export LDFLAGS:=$(LDFLAGS) $(STAT)
+obj_gcc/%: export AR:=$(strip $(HOST)-ar$(EXE_EXT) $(HOST_AR_PLUGIN))
+obj_gcc/%: export RANLIB:=$(strip $(HOST)-ranlib$(EXE_EXT) $(HOST_AR_PLUGIN))
 obj_binutils/%: export CC:=$(CCACHE) $(HOST)-gcc$(EXE_EXT)
 obj_binutils/%: export CXX:=$(CCACHE) $(HOST)-g++$(EXE_EXT)
 obj_binutils/%: export LDFLAGS:=$(LDFLAGS) $(STAT)
@@ -714,6 +729,8 @@ else
 obj_gcc/%: export CC:=$(CCACHE) $(HOST)-gcc$(EXE_EXT)
 obj_gcc/%: export CXX:=$(CCACHE) $(HOST)-g++$(EXE_EXT)
 obj_gcc/%: export LDFLAGS:=$(LDFLAGS) $(STAT)
+obj_gcc/%: export AR:=$(strip $(HOST)-ar$(EXE_EXT) $(HOST_AR_PLUGIN))
+obj_gcc/%: export RANLIB:=$(strip $(HOST)-ranlib$(EXE_EXT) $(HOST_AR_PLUGIN))
 obj_binutils/%: export CC:=$(CCACHE) $(HOST)-gcc$(EXE_EXT)
 obj_binutils/%: export CXX:=$(CCACHE) $(HOST)-g++$(EXE_EXT)
 obj_binutils/%: export LDFLAGS:=$(LDFLAGS) $(STAT)

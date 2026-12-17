@@ -1,5 +1,5 @@
 diff --git a/bfd/configure b/bfd/configure
-index 1b82938..68cf5a3 100755
+index 1b829384c0..68cf5a3d22 100755
 --- a/bfd/configure
 +++ b/bfd/configure
 @@ -1,6 +1,6 @@
@@ -85,7 +85,7 @@ index 1b82938..68cf5a3 100755
    with options \\"\$ac_cs_config\\"
  
 diff --git a/bfd/development.sh b/bfd/development.sh
-index ba55fd9..4f39520 100644
+index ba55fd9fa5..4f3952062f 100644
 --- a/bfd/development.sh
 +++ b/bfd/development.sh
 @@ -19,4 +19,4 @@
@@ -95,7 +95,7 @@ index ba55fd9..4f39520 100644
 -experimental=true
 +experimental=false
 diff --git a/bfd/elf.c b/bfd/elf.c
-index 6c31dab..ace6024 100644
+index 6c31dabae6..ace602481b 100644
 --- a/bfd/elf.c
 +++ b/bfd/elf.c
 @@ -13984,7 +13984,7 @@ _bfd_elf_write_secondary_reloc_section (bfd *abfd, asection *sec)
@@ -108,7 +108,7 @@ index 6c31dab..ace6024 100644
  	    {
  	      _bfd_error_handler
 diff --git a/bfd/elfxx-riscv.c b/bfd/elfxx-riscv.c
-index c3cb419..750754c 100644
+index c3cb4197ba..750754c925 100644
 --- a/bfd/elfxx-riscv.c
 +++ b/bfd/elfxx-riscv.c
 @@ -1234,7 +1234,6 @@ static const struct riscv_implicit_subset riscv_implicit_subsets[] =
@@ -146,7 +146,7 @@ index c3cb419..750754c 100644
        return _("zvbb");
      case INSN_CLASS_ZVBC:
 diff --git a/bfd/elfxx-x86.c b/bfd/elfxx-x86.c
-index 0f79ef5..b531a26 100644
+index 0f79ef58f0..b531a261fd 100644
 --- a/bfd/elfxx-x86.c
 +++ b/bfd/elfxx-x86.c
 @@ -4978,7 +4978,10 @@ _bfd_elf_x86_copy_special_section_fields
@@ -162,7 +162,7 @@ index 0f79ef5..b531a26 100644
  
  void
 diff --git a/bfd/reloc.c b/bfd/reloc.c
-index 6b9e00d..f49c197 100644
+index 6b9e00da5d..f49c1972b9 100644
 --- a/bfd/reloc.c
 +++ b/bfd/reloc.c
 @@ -8148,8 +8148,9 @@ bfd_generic_get_relocated_section_contents (bfd *abfd,
@@ -178,7 +178,7 @@ index 6b9e00d..f49c197 100644
  		  asection *sec = symbol->section;
  
 diff --git a/bfd/version.h b/bfd/version.h
-index 6448f83..35553fe 100644
+index 6448f83fb5..8a98964d92 100644
 --- a/bfd/version.h
 +++ b/bfd/version.h
 @@ -16,7 +16,7 @@
@@ -186,19 +186,19 @@ index 6448f83..35553fe 100644
     In releases, the date is not included in either version strings or
     sonames.  */
 -#define BFD_VERSION_DATE 20260726
-+#define BFD_VERSION_DATE 20261124
++#define BFD_VERSION_DATE 20261213
  #define BFD_VERSION @bfd_version@
  #define BFD_VERSION_STRING  @bfd_version_package@ @bfd_version_string@
  #define REPORT_BUGS_TO @report_bugs_to@
 diff --git a/bfd/version.m4 b/bfd/version.m4
-index 23a066c..f2a3e24 100644
+index 23a066c4be..f2a3e248a2 100644
 --- a/bfd/version.m4
 +++ b/bfd/version.m4
 @@ -1 +1 @@
 -m4_define([BFD_VERSION], [2.47])
 +m4_define([BFD_VERSION], [2.47.0])
 diff --git a/binutils/configure b/binutils/configure
-index d699971..50132a7 100755
+index d69997178f..50132a7779 100755
 --- a/binutils/configure
 +++ b/binutils/configure
 @@ -1,6 +1,6 @@
@@ -284,7 +284,7 @@ index d699971..50132a7 100755
    with options \\"\$ac_cs_config\\"
  
 diff --git a/binutils/testsuite/binutils-all/debuginfod.exp b/binutils/testsuite/binutils-all/debuginfod.exp
-index 3abacf6..9df419c 100644
+index 3abacf6983..9df419c468 100644
 --- a/binutils/testsuite/binutils-all/debuginfod.exp
 +++ b/binutils/testsuite/binutils-all/debuginfod.exp
 @@ -113,11 +113,13 @@ while { ! $found } {
@@ -312,7 +312,7 @@ index 3abacf6..9df419c 100644
      return
    }
 diff --git a/binutils/testsuite/binutils-all/x86-64/x86-64.exp b/binutils/testsuite/binutils-all/x86-64/x86-64.exp
-index bb187b5..dbeacdc 100644
+index bb187b5805..dbeacdc1d4 100644
 --- a/binutils/testsuite/binutils-all/x86-64/x86-64.exp
 +++ b/binutils/testsuite/binutils-all/x86-64/x86-64.exp
 @@ -147,7 +147,11 @@ proc run_pr33198_test { fat strip_flags } {
@@ -365,7 +365,7 @@ index bb187b5..dbeacdc 100644
  	}
      }
 diff --git a/gas/NEWS b/gas/NEWS
-index 165e233..d00d8b1 100644
+index 165e23361b..d00d8b1d48 100644
 --- a/gas/NEWS
 +++ b/gas/NEWS
 @@ -18,7 +18,7 @@ Changes in 2.47:
@@ -378,7 +378,7 @@ index 165e233..d00d8b1 100644
    zvqwbdota8i, zvqwbdota16i, zvfwbdota16bf, zvfqwbdota8f and
    zvfbdota32f v1.0.
 diff --git a/gas/config/tc-arm.c b/gas/config/tc-arm.c
-index ba599ef..c02d310 100644
+index ba599ef1fd..c02d3101cc 100644
 --- a/gas/config/tc-arm.c
 +++ b/gas/config/tc-arm.c
 @@ -1141,6 +1141,8 @@ my_get_expression (expressionS * ep, char ** str, int prefix_mode)
@@ -400,7 +400,7 @@ index ba599ef..c02d310 100644
    input_line_pointer = *str;
    in_my_get_expression = true;
 diff --git a/gas/configure b/gas/configure
-index 3bd6942..1d29f0d 100755
+index 3bd6942c39..1d29f0dd23 100755
 --- a/gas/configure
 +++ b/gas/configure
 @@ -1,6 +1,6 @@
@@ -486,7 +486,7 @@ index 3bd6942..1d29f0d 100755
    with options \\"\$ac_cs_config\\"
  
 diff --git a/gas/testsuite/gas/riscv/march-help.l b/gas/testsuite/gas/riscv/march-help.l
-index 142369b..ca17b11 100644
+index 142369b6b1..ca17b11a22 100644
 --- a/gas/testsuite/gas/riscv/march-help.l
 +++ b/gas/testsuite/gas/riscv/march-help.l
 @@ -69,7 +69,6 @@ All available -march extensions for RISC-V:
@@ -499,7 +499,7 @@ index 142369b..ca17b11 100644
  	zvfbdota32f                             1.0
 diff --git a/gas/testsuite/gas/riscv/zvabd.d b/gas/testsuite/gas/riscv/zvabd.d
 deleted file mode 100644
-index 8e5f119..0000000
+index 8e5f1197a7..0000000000
 --- a/gas/testsuite/gas/riscv/zvabd.d
 +++ /dev/null
 @@ -1,13 +0,0 @@
@@ -518,7 +518,7 @@ index 8e5f119..0000000
 -[ 	]+[0-9a-f]+:[ 	]+5a20a257[ 	]+vwabdau.vv[ 	]+v4,v2,v1
 diff --git a/gas/testsuite/gas/riscv/zvabd.s b/gas/testsuite/gas/riscv/zvabd.s
 deleted file mode 100644
-index 4a93070..0000000
+index 4a930702e2..0000000000
 --- a/gas/testsuite/gas/riscv/zvabd.s
 +++ /dev/null
 @@ -1,6 +0,0 @@
@@ -529,7 +529,7 @@ index 4a93070..0000000
 -	vwabda.vv		 v4, v2, v1
 -	vwabdau.vv		 v4, v2, v1
 diff --git a/gprof/configure b/gprof/configure
-index 752fca7..d4ff3f3 100755
+index 752fca701e..d4ff3f35f8 100755
 --- a/gprof/configure
 +++ b/gprof/configure
 @@ -1,6 +1,6 @@
@@ -615,7 +615,7 @@ index 752fca7..d4ff3f3 100755
    with options \\"\$ac_cs_config\\"
  
 diff --git a/gprofng/configure b/gprofng/configure
-index b52f8f2..c509d74 100755
+index b52f8f27ea..c509d74536 100755
 --- a/gprofng/configure
 +++ b/gprofng/configure
 @@ -1,6 +1,6 @@
@@ -701,7 +701,7 @@ index b52f8f2..c509d74 100755
    with options \\"\$ac_cs_config\\"
  
 diff --git a/gprofng/doc/version.texi b/gprofng/doc/version.texi
-index 5745e5e..40fd0af 100644
+index 5745e5e1bd..40fd0af4e6 100644
 --- a/gprofng/doc/version.texi
 +++ b/gprofng/doc/version.texi
 @@ -1,4 +1,4 @@
@@ -712,7 +712,7 @@ index 5745e5e..40fd0af 100644
 +@set EDITION 2.47.0
 +@set VERSION 2.47.0
 diff --git a/gprofng/libcollector/configure b/gprofng/libcollector/configure
-index 67627ff..da604ba 100755
+index 67627ff0cc..da604ba54d 100755
 --- a/gprofng/libcollector/configure
 +++ b/gprofng/libcollector/configure
 @@ -1,6 +1,6 @@
@@ -798,7 +798,7 @@ index 67627ff..da604ba 100755
    with options \\"\$ac_cs_config\\"
  
 diff --git a/include/opcode/riscv-opc.h b/include/opcode/riscv-opc.h
-index 6ce4b4b..8f26c71 100644
+index 6ce4b4b1a0..8f26c71436 100644
 --- a/include/opcode/riscv-opc.h
 +++ b/include/opcode/riscv-opc.h
 @@ -2275,17 +2275,6 @@
@@ -820,7 +820,7 @@ index 6ce4b4b..8f26c71 100644
  #define MATCH_C_LBU 0x8000
  #define MASK_C_LBU 0xfc03
 diff --git a/include/opcode/riscv.h b/include/opcode/riscv.h
-index f500b87..a5b02af 100644
+index f500b877ca..a5b02aff3b 100644
 --- a/include/opcode/riscv.h
 +++ b/include/opcode/riscv.h
 @@ -573,7 +573,6 @@ enum riscv_insn_class
@@ -832,7 +832,7 @@ index f500b87..a5b02af 100644
    INSN_CLASS_ZVQWBDOTA16I,
    INSN_CLASS_ZVQWBDOTA8I_OR_ZVQWBDOTA16I,
 diff --git a/include/same-inode.h b/include/same-inode.h
-index 9d90498..d9aea7b 100644
+index 9d9049843d..d9aea7b006 100644
 --- a/include/same-inode.h
 +++ b/include/same-inode.h
 @@ -28,11 +28,12 @@
@@ -852,7 +852,7 @@ index 9d90498..d9aea7b 100644
  #  define SAME_INODE(a, b)    \
      ((a).st_ino == (b).st_ino \
 diff --git a/ld/configure b/ld/configure
-index b8ecbd3..c82c001 100755
+index b8ecbd35fa..c82c0018a2 100755
 --- a/ld/configure
 +++ b/ld/configure
 @@ -1,6 +1,6 @@
@@ -938,7 +938,7 @@ index b8ecbd3..c82c001 100755
    with options \\"\$ac_cs_config\\"
  
 diff --git a/ld/plugin.c b/ld/plugin.c
-index 1cf5c91..9dd9772 100644
+index 1cf5c915b0..9dd97728d7 100644
 --- a/ld/plugin.c
 +++ b/ld/plugin.c
 @@ -59,6 +59,12 @@ extern int errno;
@@ -1010,8 +1010,358 @@ index 1cf5c91..9dd9772 100644
 +{
 +}
 +#endif /* !BFD_SUPPORTS_PLUGINS */
+diff --git a/ld/testsuite/ld-arm/arm-elf.exp b/ld/testsuite/ld-arm/arm-elf.exp
+index ad27c1f86c..aed25c28d5 100644
+--- a/ld/testsuite/ld-arm/arm-elf.exp
++++ b/ld/testsuite/ld-arm/arm-elf.exp
+@@ -1283,4 +1283,5 @@ run_dump_test "non-contiguous-arm7"
+ if { [check_shared_lib_support] } {
+     run_dump_test "thumb-plt"
+     run_dump_test "thumb-plt-got"
++    run_dump_test "thumb-plt-size"
+ }
+diff --git a/ld/testsuite/ld-arm/thumb-plt-size.d b/ld/testsuite/ld-arm/thumb-plt-size.d
+new file mode 100644
+index 0000000000..1b7e61b73e
+--- /dev/null
++++ b/ld/testsuite/ld-arm/thumb-plt-size.d
+@@ -0,0 +1,50 @@
++#source: blank.s RUN_OBJCOPY
++#source: thumb-plt-size.s
++#objcopy_objects: -R .ARM.attributes
++#name: Thumb PLT size after attribute merging
++#ld: -shared --section-start=.plt=0x1000 --section-start=.text=0x2000 --section-start=.got=0x8000
++#objdump: -h -d -j .plt
++#skip: *-*-pe *-*-wince *-*-vxworks armeb-*-* *-*-gnueabihf *-*-musleabihf
++
++# The first input has no .ARM.attributes; the second specifies a
++# Thumb-only architecture with Thumb-2 support.  PLT sizing must use
++# the merged output attributes, reserving a 16-byte header and three
++# 16-byte entries rather than a 20-byte ARM header and three 12-byte
++# entries.
++
++.*: +file format .*arm.*
++
++Sections:
++Idx Name +Size +VMA +LMA +File off +Algn
++ +0 .plt +00000040 +00001000 +00001000 +[0-9a-f]+ +2\*\*2
++ +CONTENTS, ALLOC, LOAD, READONLY, CODE
++
++Disassembly of section \.plt:
++
++00001000 <\.plt>:
++ +1000:	b500      	push	{lr}
++ +1002:	f8df e008 	ldr.w	lr, \[pc, #8\]	@ 100c <\.plt\+0xc>
++ +1006:	44fe      	add	lr, pc
++ +1008:	f85e ff08 	ldr.w	pc, \[lr, #8\]!
++ +100c:	00006ff4 	\.word	0x00006ff4
++
++00001010 <baz@plt>:
++ +1010:	f646 7cf0 	movw	ip, #28656	@ 0x6ff0
++ +1014:	f2c0 0c00 	movt	ip, #0
++ +1018:	44fc      	add	ip, pc
++ +101a:	f8dc f000 	ldr.w	pc, \[ip\]
++ +101e:	e7fc      	b.n	101a <baz@plt\+0xa>
++
++00001020 <foo@plt>:
++ +1020:	f646 7ce4 	movw	ip, #28644	@ 0x6fe4
++ +1024:	f2c0 0c00 	movt	ip, #0
++ +1028:	44fc      	add	ip, pc
++ +102a:	f8dc f000 	ldr.w	pc, \[ip\]
++ +102e:	e7fc      	b.n	102a <foo@plt\+0xa>
++
++00001030 <bar@plt>:
++ +1030:	f646 7cd8 	movw	ip, #28632	@ 0x6fd8
++ +1034:	f2c0 0c00 	movt	ip, #0
++ +1038:	44fc      	add	ip, pc
++ +103a:	f8dc f000 	ldr.w	pc, \[ip\]
++ +103e:	e7fc      	b.n	103a <bar@plt\+0xa>
+diff --git a/ld/testsuite/ld-arm/thumb-plt-size.s b/ld/testsuite/ld-arm/thumb-plt-size.s
+new file mode 100644
+index 0000000000..c7693f8d20
+--- /dev/null
++++ b/ld/testsuite/ld-arm/thumb-plt-size.s
+@@ -0,0 +1,6 @@
++	.arch armv7-m
++	.thumb
++	.text
++	bl foo
++	bl bar
++	bl baz
+diff --git a/libctf/ctf-open.c b/libctf/ctf-open.c
+index 584d502a29..b57d0dd1f8 100644
+--- a/libctf/ctf-open.c
++++ b/libctf/ctf-open.c
+@@ -106,9 +106,16 @@ get_ctt_size_v1 (const ctf_dict_t *fp, const ctf_type_t *tp,
+ 		 ssize_t *sizep, ssize_t *incrementp)
+ {
+   ctf_type_v1_t *t1p = (ctf_type_v1_t *) tp;
++  size_t lsize = 0;
++
++  /* The small form does not have lsize fields at all: only evaluate the
++     macro once we know this record really is in large form, or it reads
++     past the end of the record.  */
++  if (t1p->ctt_size == CTF_LSIZE_SENT_V1)
++    lsize = CTF_TYPE_LSIZE (t1p);
+ 
+   return (get_ctt_size_common (fp, tp, sizep, incrementp,
+-			       CTF_TYPE_LSIZE (t1p), t1p->ctt_size,
++			       lsize, t1p->ctt_size,
+ 			       sizeof (ctf_type_v1_t), sizeof (ctf_stype_v1_t),
+ 			       CTF_LSIZE_SENT_V1));
+ }
+@@ -120,9 +127,13 @@ get_ctt_size_v2_unconverted (const ctf_dict_t *fp, const ctf_type_t *tp,
+ 			     ssize_t *sizep, ssize_t *incrementp)
+ {
+   ctf_type_v1_t *t1p = (ctf_type_v1_t *) tp;
++  size_t lsize = 0;
++
++  if (t1p->ctt_size == CTF_LSIZE_SENT_V1)
++    lsize = CTF_TYPE_LSIZE (t1p);
+ 
+   return (get_ctt_size_common (fp, tp, sizep, incrementp,
+-			       CTF_TYPE_LSIZE (t1p), t1p->ctt_size,
++			       lsize, t1p->ctt_size,
+ 			       sizeof (ctf_type_t), sizeof (ctf_stype_t),
+ 			       CTF_LSIZE_SENT));
+ }
+@@ -131,8 +142,16 @@ static ssize_t
+ get_ctt_size_v2 (const ctf_dict_t *fp, const ctf_type_t *tp,
+ 		 ssize_t *sizep, ssize_t *incrementp)
+ {
++  size_t lsize = 0;
++
++  /* The small form does not have lsize fields at all: only evaluate the
++     macro once we know this record really is in large form, or it reads
++     past the end of the record.  */
++  if (tp->ctt_size == CTF_LSIZE_SENT)
++    lsize = CTF_TYPE_LSIZE (tp);
++
+   return (get_ctt_size_common (fp, tp, sizep, incrementp,
+-			       CTF_TYPE_LSIZE (tp), tp->ctt_size,
++			       lsize, tp->ctt_size,
+ 			       sizeof (ctf_type_t), sizeof (ctf_stype_t),
+ 			       CTF_LSIZE_SENT));
+ }
+@@ -742,10 +761,26 @@ init_static_types_internal (ctf_dict_t *fp, ctf_header_t *cth,
+ 
+   for (tp = tbuf; tp < tend; typemax++)
+     {
+-      unsigned short kind = LCTF_INFO_KIND (fp, tp->ctt_info);
+-      unsigned long vlen = LCTF_INFO_VLEN (fp, tp->ctt_info);
++      unsigned short kind;
++      unsigned long vlen;
+       ssize_t size, increment, vbytes;
+ 
++      /* Make sure the record header itself is entirely within the section
++	 before touching any of its fields, and the large-form record's
++	 extended fields too.  */
++
++      if (_libctf_unlikely_ ((uintptr_t) tend - (uintptr_t) tp
++			     < sizeof (ctf_stype_t)))
++	return ECTF_CORRUPT;
++
++      kind = LCTF_INFO_KIND (fp, tp->ctt_info);
++      vlen = LCTF_INFO_VLEN (fp, tp->ctt_info);
++
++      if (_libctf_unlikely_ (tp->ctt_size == CTF_LSIZE_SENT
++			     && (uintptr_t) tend - (uintptr_t) tp
++				< sizeof (ctf_type_t)))
++	return ECTF_CORRUPT;
++
+       (void) ctf_get_ctt_size (fp, tp, &size, &increment);
+       vbytes = LCTF_VBYTES (fp, kind, size, vlen);
+ 
+@@ -1149,14 +1184,25 @@ static int
+ flip_types (ctf_dict_t *fp, void *start, size_t len, int to_foreign)
+ {
+   ctf_type_t *t = start;
++  const uintptr_t end = ((uintptr_t) start) + len;
+ 
+-  while ((uintptr_t) t < ((uintptr_t) start) + len)
++  while ((uintptr_t) t < end)
+     {
+       uint32_t kind;
+       size_t size;
+       uint32_t vlen;
+       size_t vbytes;
+ 
++      /* Every type record starts with ctf_stype_t; make sure it is
++	 entirely within the section before touching any fields.  */
++
++      if (_libctf_unlikely_ (end - (uintptr_t) t < sizeof (ctf_stype_t)))
++	{
++	  ctf_err_warn (fp, 0, ECTF_CORRUPT,
++			_("truncated CTF type record"));
++	  return ECTF_CORRUPT;
++	}
++
+       if (to_foreign)
+ 	{
+ 	  kind = CTF_V2_INFO_KIND (t->ctt_info);
+@@ -1179,6 +1225,13 @@ flip_types (ctf_dict_t *fp, void *start, size_t len, int to_foreign)
+ 
+       if (_libctf_unlikely_ (size == CTF_LSIZE_SENT))
+ 	{
++	  if (_libctf_unlikely_ (end - (uintptr_t) t < sizeof (ctf_type_t)))
++	    {
++	      ctf_err_warn (fp, 0, ECTF_CORRUPT,
++			    _("truncated CTF type record"));
++	      return ECTF_CORRUPT;
++	    }
++
+ 	  if (to_foreign)
+ 	    size = CTF_TYPE_LSIZE (t);
+ 
+@@ -1193,6 +1246,18 @@ flip_types (ctf_dict_t *fp, void *start, size_t len, int to_foreign)
+       else
+ 	t = (ctf_type_t *) ((uintptr_t) t + sizeof (ctf_stype_t));
+ 
++      /* Shuffle vbytes along, but only if the variable-length part is
++	 entirely within the section as well: a malformed record that runs
++	 off the end of the section must be reported, not swapped past the
++	 end of the buffer.  */
++
++      if (_libctf_unlikely_ (end - (uintptr_t) t < vbytes))
++	{
++	  ctf_err_warn (fp, 0, ECTF_CORRUPT,
++			_("truncated CTF type record"));
++	  return ECTF_CORRUPT;
++	}
++
+       switch (kind)
+ 	{
+ 	case CTF_K_FORWARD:
+diff --git a/libctf/testsuite/libctf-lookup/multidim-array.c b/libctf/testsuite/libctf-lookup/multidim-array.c
+index 790efc88c9..56ac8ed6d5 100644
+--- a/libctf/testsuite/libctf-lookup/multidim-array.c
++++ b/libctf/testsuite/libctf-lookup/multidim-array.c
+@@ -21,7 +21,12 @@ main (int argc, char *argv[])
+   /* This is expected to fail with GCC prior to PR114186.  */
+   while ((type = ctf_type_next (fp, &it, NULL, 1)) != -1)
+     if (ctf_type_kind (fp, type) == CTF_K_ARRAY)
+-      printf ("%s\n", ctf_type_aname (fp, type));
++      {
++	char *foo;
++
++	printf ("%s\n", foo = ctf_type_aname (fp, type));
++	free (foo);
++      }
+ 
+   ctf_dict_close (fp);
+   ctf_close (ctf);
+diff --git a/libctf/testsuite/libctf-regression/flip-types-overrun.c b/libctf/testsuite/libctf-regression/flip-types-overrun.c
+new file mode 100644
+index 0000000000..9ef0a6beaf
+--- /dev/null
++++ b/libctf/testsuite/libctf-regression/flip-types-overrun.c
+@@ -0,0 +1,97 @@
++/* Make sure that a foreign-endian dict whose type section contains a
++   record whose variable-length data runs off the end of the section is
++   rejected at open time.  The only indication that anything is wrong is
++   the vlen of the single type record: the record header lies entirely
++   within the section, but the vbytes derived from it do not.  Without
++   bound checks, endianness conversion read-modify-wrote right off the
++   end of the buffer, and consumers then walked off the end as well.  */
++
++#include "config.h"
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <stdint.h>
++#include <ctf-api.h>
++#include <ctf.h>
++
++/* Store N into BUF so that reading it back in host endianness yields the
++   byteswapped value: the section is foreign-endian on any host.  */
++
++static uint32_t
++swapu32 (uint32_t v)
++{
++  return ((v >> 24) | ((v >> 8) & 0xff00)
++	  | ((v << 8) & 0xff0000) | (v << 24));
++}
++
++static void
++putu16 (unsigned char *buf, uint16_t n)
++{
++  uint16_t v = (uint16_t) ((n >> 8) | (n << 8));
++  memcpy (buf, &v, 2);
++}
++
++static void
++putu32 (unsigned char *buf, uint32_t n)
++{
++  uint32_t v = swapu32 (n);
++  memcpy (buf, &v, 4);
++}
++
++int
++main (void)
++{
++  /* 52-byte header, one 12-byte ctf_stype_t (vlen claims 255 argument
++     types, i.e. 1KiB of variant data), then a 4-byte strtab -- the type
++     section ends right after this one record's header.  */
++  unsigned char buf[52 + 12 + 4];
++  unsigned char *p = buf;
++  ctf_sect_t sect;
++  ctf_dict_t *fp;
++  ctf_next_t *it = NULL;
++  char *foo;
++  int err;
++
++  memset (buf, 0, sizeof (buf));
++
++  putu16 (p, CTF_MAGIC);        p += 2;  /* foreign-endian marker */
++  *p++ = CTF_VERSION_3;
++  *p++ = 0;                              /* flags */
++  p += 8 * 4;                            /* parlabel..funcidxoff: zero */
++  putu32 (p, 0);              p += 4;    /* cth_varoff */
++  putu32 (p, 0);              p += 4;    /* cth_typeoff */
++  putu32 (p, 12);             p += 4;    /* cth_stroff: after one record */
++  putu32 (p, 4);              p += 4;    /* cth_strlen */
++
++  putu32 (p, 1);          p += 4;         /* ctt_name -> "x" */
++  putu32 (p, (CTF_K_FUNCTION << 26) | 255);
++  p += 4;                                 /* ctt_info */
++  putu32 (p, 4);                          /* ctt_size */
++
++  buf[65] = 'x';                          /* strtab "\0x\0\0" */
++
++  memset (&sect, 0, sizeof (sect));
++  sect.cts_name = ".ctf";
++  sect.cts_data = (const char *) buf;
++  sect.cts_size = sizeof (buf);
++
++  if ((fp = ctf_bufopen (&sect, NULL, NULL, &err)) != NULL)
++    {
++      fprintf (stderr, "dict with truncated type variable data opened OK?!\n");
++      exit (1);
++    }
++
++  if (err != ECTF_CORRUPT)
++    {
++      fprintf (stderr, "dict rejected, but with wrong error: %s\n",
++	       ctf_errmsg (err));
++      exit (1);
++    }
++
++  /* Consume the accumulated error strings.  */
++  while ((foo = ctf_errwarning_next (NULL, &it, NULL, NULL)) != NULL)
++    free (foo);
++
++  printf ("All OK.\n");
++  exit (0);
++}
+diff --git a/libctf/testsuite/libctf-regression/flip-types-overrun.lk b/libctf/testsuite/libctf-regression/flip-types-overrun.lk
+new file mode 100644
+index 0000000000..15d979d5fa
+--- /dev/null
++++ b/libctf/testsuite/libctf-regression/flip-types-overrun.lk
+@@ -0,0 +1 @@
++All OK.
 diff --git a/opcodes/config.in b/opcodes/config.in
-index 64b3303..36e6542 100644
+index 64b3303d32..36e654292b 100644
 --- a/opcodes/config.in
 +++ b/opcodes/config.in
 @@ -26,14 +26,30 @@
@@ -1046,7 +1396,7 @@ index 64b3303..36e6542 100644
  #undef HAVE_DLFCN_H
  
 diff --git a/opcodes/configure b/opcodes/configure
-index 8299ef7..a46a1c5 100755
+index 8299ef7e99..a46a1c5411 100755
 --- a/opcodes/configure
 +++ b/opcodes/configure
 @@ -1,6 +1,6 @@
@@ -1193,7 +1543,7 @@ index 8299ef7..a46a1c5 100755
    with options \\"\$ac_cs_config\\"
  
 diff --git a/opcodes/configure.ac b/opcodes/configure.ac
-index 2c25565..c6d8972 100644
+index 2c2556598c..c6d8972aa0 100644
 --- a/opcodes/configure.ac
 +++ b/opcodes/configure.ac
 @@ -96,7 +96,7 @@ BFD_64_BIT
@@ -1206,7 +1556,7 @@ index 2c25565..c6d8972 100644
  # Check if sigsetjmp is available.  Using AC_CHECK_FUNCS won't do
  # since sigsetjmp might only be defined as a macro.
 diff --git a/opcodes/riscv-opc.c b/opcodes/riscv-opc.c
-index d734207..49bf79c 100644
+index d7342075f4..49bf79cbe7 100644
 --- a/opcodes/riscv-opc.c
 +++ b/opcodes/riscv-opc.c
 @@ -2320,13 +2320,6 @@ const struct riscv_opcode riscv_opcodes[] =

@@ -1,0 +1,54 @@
+include: Parenthesize the redeclarations of ffs, mkstemps and memrchr
+
+FreeBSD 15.2 adds memrchr to its C library, and its <string.h> defines
+memchr, memcpy, memrchr and the other functions that keep the
+qualifiers of their pointer argument as macros over _Generic (the
+qualifier-preserving macros of C23). libiberty.h redeclares memrchr on
+every system that is neither glibc nor Linux, and libstdc++ compiles
+cp-demangle.c after <stdio.h>, so the macro of the system rewrites the
+declaration and the build stops with "expected identifier or '(' before
+'_Generic'".
+
+Upstream parenthesizes the redeclarations of the POSIX functions in
+libiberty.h, so that a macro of the system cannot rewrite them
+(PR bootstrap/127914). This is the hunk of the commit that carries ffs,
+mkstemps and memrchr, made for the libiberty.h of this release. The
+other hunks touch redeclarations that HAVE_DECL_* guards, which skip
+them where the system declares the function.
+
+From FreeBSD 15.2 on it is needed for the target and for the host alike:
+lto-plugin.c, a source of the host side, includes the system headers
+before libiberty.h, so a Canadian build with a FreeBSD 15.2 host needs
+it whatever the target is. The file has no target suffix for that
+reason.
+
+Backported from: 871ec62eab32d9d079279b95aa308c837b3a3c95
+---
+ include/libiberty.h | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/include/libiberty.h b/include/libiberty.h
+index 1af4fa8..82cb9ce 100644
+--- a/include/libiberty.h
++++ b/include/libiberty.h
+@@ -208,17 +208,17 @@ extern int fdmatch (int fd1, int fd2);
+ /* Prototypes vary from system to system, so we only provide a
+    prototype on systems where we know that we need it.  */
+ #if defined (HAVE_DECL_FFS) && !HAVE_DECL_FFS
+-extern int ffs(int);
++extern int (ffs) (int);
+ #endif
+ 
+ #if defined (HAVE_DECL_MKSTEMPS) && !HAVE_DECL_MKSTEMPS
+-extern int mkstemps(char *, int);
++extern int (mkstemps) (char *, int);
+ #endif
+ 
+ /* Make memrchr available on systems that do not have it.  */
+ #if !defined (__GNU_LIBRARY__ ) && !defined (__linux__) && \
+     !defined (HAVE_MEMRCHR)
+-extern void *memrchr(const void *, int, size_t);
++extern void *(memrchr) (const void *, int, size_t);
+ #endif
+ 
+ /* Get the working directory.  The result is cached, so don't call

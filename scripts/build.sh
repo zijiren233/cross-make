@@ -260,7 +260,7 @@ function Init() {
 
   # Read default values from targets.yaml
   {
-    DEFAULT_CONFIG_SUB_REV="a2287c3041a3"
+    DEFAULT_CONFIG_SUB_REV="428664896cf9"
     DEFAULT_GCC_VER="$(GetYamlDefault GCC_VER)"
     DEFAULT_MUSL_VER="$(GetYamlDefault MUSL_VER)"
     DEFAULT_GLIBC_VER="$(GetYamlDefault GLIBC_VER)"
@@ -639,17 +639,12 @@ EOF
 # Check if cross compiler exists for given ID or TARGET
 # Usage: CheckCrossCompiler ID_OR_TARGET
 # Returns: 0 if found, 1 if not found
-# Also adds to PATH if found in dist directory
+# A toolchain in the dist directory comes before one in PATH, as in the
+# native build; it is added to PATH when found there.
 function CheckCrossCompiler() {
   local ID_OR_TARGET="$1"
   local TRIPLET="$(GetTargetFromId "$ID_OR_TARGET")"
   local GCC_NAME="${TRIPLET}-gcc"
-
-  # First check if already in PATH
-  if command -v "$GCC_NAME" &>/dev/null; then
-    echo "Found cross compiler in PATH: $GCC_NAME"
-    return 0
-  fi
 
   # Check if exists in dist directory
   local CROSS_OUTPUT="${DIST}/${DIST_NAME_PREFIX}${ID_OR_TARGET}-cross${CROSS_DIST_NAME_SUFFIX}"
@@ -659,8 +654,35 @@ function CheckCrossCompiler() {
     return 0
   fi
 
+  # Then check if already in PATH
+  if command -v "$GCC_NAME" &>/dev/null; then
+    echo "Found cross compiler in PATH: $GCC_NAME"
+    return 0
+  fi
+
   echo "Cross compiler not found: $GCC_NAME"
   return 1
+}
+
+# The target libraries of a native or a Canadian toolchain are compiled by
+# the cross compiler of the target. Say so when it is another GCC version
+# than the one being built: libgcc of x86 targets needs bits that the
+# cpuid.h of a newer compiler dropped, and the build stops there.
+# Usage: NoteTargetCompilerVersion <cross compiler of the target>
+function NoteTargetCompilerVersion() {
+  local GCC_BIN="$1"
+  local TRIPLET="$(GetTargetFromId "$BUILD_ID")"
+  local WANTED_VER="$(GetTargetConfig "$BUILD_ID" GCC_VER)"
+  [ -n "$WANTED_VER" ] || WANTED_VER="$GCC_VER"
+  # GCC 7 and later print the full version to -dumpfullversion only
+  local FOUND_VER="$("$GCC_BIN" -dumpfullversion 2>/dev/null || true)"
+  [ -n "$FOUND_VER" ] || FOUND_VER="$("$GCC_BIN" -dumpversion 2>/dev/null || true)"
+  if [ -n "$FOUND_VER" ] && [ "$FOUND_VER" != "$WANTED_VER" ]; then
+    echo "WARNING: ${TRIPLET}-gcc is GCC ${FOUND_VER}, and GCC ${WANTED_VER} is being built."
+    echo "         The target libraries are compiled by that compiler. Build the cross"
+    echo "         toolchain of GCC ${WANTED_VER} first and give this build the"
+    echo "         CROSS_DIST_NAME_SUFFIX of it."
+  fi
 }
 
 # Build a cross compiler for the given ID or TARGET
@@ -894,6 +916,7 @@ function Build() {
     fi
 
     echo "build canadian cross ${DIST_NAME_PREFIX}${BUILD_ID} (HOST=${HOST_TARGET}, TARGET=${TARGET}) to ${CANADIAN_DIST_NAME}"
+    NoteTargetCompilerVersion "${CROSS_DIST_NAME}/bin/${TARGET}-gcc"
     # Pass the actual HOST triplet (not the ID) to Makefile
     OUTPUT="${CANADIAN_DIST_NAME}" HOST="${HOST_TARGET}" NATIVE="" WriteConfig "export PATH=$PATH"
 
@@ -955,6 +978,7 @@ function Build() {
   # Native build
   if [ "$NATIVE_BUILD" ]; then
     echo "build native ${DIST_NAME_PREFIX}${TARGET} to ${NATIVE_DIST_NAME}"
+    NoteTargetCompilerVersion "${CROSS_DIST_NAME}/bin/${TARGET}-gcc"
     OUTPUT="${NATIVE_DIST_NAME}" HOST="" NATIVE="true" WriteConfig "export PATH=${CROSS_DIST_NAME}/bin:$PATH"
 
     if RunMake "${NATIVE_DIST_NAME}" "${NATIVE_DIST_NAME}.log" "${DIST_NAME_PREFIX}${TARGET}-native"; then

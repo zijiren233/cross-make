@@ -7,10 +7,10 @@ index 0000000000..d4e33f2df3
 +For the GNU C Library Security Advisories, see the git master branch:
 +https://sourceware.org/git/?p=glibc.git;a=tree;f=advisories;hb=HEAD
 diff --git a/NEWS b/NEWS
-index 31281ac408..ae293d265d 100644
+index 31281ac408..b12411ccd5 100644
 --- a/NEWS
 +++ b/NEWS
-@@ -5,6 +5,47 @@ See the end for copying conditions.
+@@ -5,6 +5,50 @@ See the end for copying conditions.
  Please send GNU C library bug reports via <https://sourceware.org/bugzilla/>
  using `glibc' in the "product" field.
  
@@ -42,6 +42,7 @@ index 31281ac408..ae293d265d 100644
 +  [33601] aarch64: Do not link conform tests with -Wl,-z,force-bti
 +  [33814] glob: wordexp with WRDE_REUSE and WRDE_APPEND may return
 +    uninitialized memory
++  [34541] libc: Stack buffer overflow in _dl_reloc_overflow on POWER
 +  [34752] libc: <sys/pidfd.h> not protected for C++
 +  [34774] locale: ISO-2022-CN-EXT iconv decoder: SO byte without a
 +    designation advances the input pointer out of bounds
@@ -54,6 +55,8 @@ index 31281ac408..ae293d265d 100644
 +    other vector lanes
 +  [34989] stdio: Wide scanf %s and %[ write an extra null byte past the
 +    destination (CVE-2026-115819)
++  [34993] glob: double free in prefix_array after a memory allocation
++    failure (CVE-2026-126765)
 +
  Version 2.40
  
@@ -1730,6 +1733,25 @@ index 0000000000..40c134a49e
 +{
 +}
 +rtld_hidden_def (_dl_debug_state)
+diff --git a/elf/dl-exception.c b/elf/dl-exception.c
+index 9fb0ca8669..67b3429d1e 100644
+--- a/elf/dl-exception.c
++++ b/elf/dl-exception.c
+@@ -130,12 +130,14 @@ _dl_exception_create_format (struct dl_exception *exception, const char *objname
+ 	    case 'z':
+ 	      if (p[1] == 'x')
+ 		{
++		  va_arg (ap, unsigned long int);
+ 		  length += LONG_WIDTH / 4;
+ 		  ++p;
+ 		  break;
+ 		}
+ 	      /* Fall through.  */
+ 	    case 'x':
++	      va_arg (ap, unsigned int);
+ 	      length += INT_WIDTH / 4;
+ 	      break;
+             default:
 diff --git a/elf/dl-find_object.c b/elf/dl-find_object.c
 index 449302eda3..f258665a71 100644
 --- a/elf/dl-find_object.c
@@ -3179,6 +3201,22 @@ index 0000000000..50275cd34d
 +
 +  return LAV_CURRENT;
 +}
+diff --git a/elf/tst-create_format1.c b/elf/tst-create_format1.c
+index 4cf3442cda..1ec9de8616 100644
+--- a/elf/tst-create_format1.c
++++ b/elf/tst-create_format1.c
+@@ -90,6 +90,11 @@ do_test (void)
+   TEST_LONG ("fffffffe",      "test", "%zx",      (size_t)~1ul);
+   TEST_LONG ("fffffffe-test", "test", "%zx-test", (size_t)~1ul);
+ 
++  TEST ("0000007b-test",       NULL, "%x-%s",       123, "test");
++  TEST ("0000007b-test-000001c8", NULL, "%x-%s-%x", 123, "test", 456);
++  TEST_LONG ("fffffffd-test",  NULL, "%lx-%s",      (long int)~2ul, "test");
++  TEST_LONG ("fffffffe-test",  NULL, "%zx-%s",      (size_t)~1ul, "test");
++
+   struct support_capture_subprocess result;
+   result = support_capture_subprocess (do_test_invalid_conversion, NULL);
+   support_capture_subprocess_check (&result, "dl-exception",
 diff --git a/elf/tst-dlmopen4-nonpic.c b/elf/tst-dlmopen4-nonpic.c
 new file mode 100644
 index 0000000000..ad4e409953
@@ -8723,10 +8761,18 @@ index 3ccd3905fa..542b362af3 100644
  		{
  		  if (!add_scopelist (&scopelist, &nscopelist,
 diff --git a/posix/Makefile b/posix/Makefile
-index 2c598cd20a..1a0e150d99 100644
+index 2c598cd20a..ed6b2c63b8 100644
 --- a/posix/Makefile
 +++ b/posix/Makefile
-@@ -303,6 +303,7 @@ tests := \
+@@ -287,6 +287,7 @@ tests := \
+   tst-fork \
+   tst-gai_strerror \
+   tst-getopt_long1 \
++  tst-glob-nospace \
+   tst-glob-tilde \
+   tst-glob_symlinks \
+   tst-gnuglob \
+@@ -303,6 +304,7 @@ tests := \
    tst-posix_spawn-setsid \
    tst-preadwrite \
    tst-preadwrite64 \
@@ -8734,7 +8780,7 @@ index 2c598cd20a..1a0e150d99 100644
    tst-regcomp-truncated \
    tst-regex \
    tst-regex2 \
-@@ -325,6 +326,7 @@ tests := \
+@@ -325,6 +327,7 @@ tests := \
    tst-wait4 \
    tst-waitid \
    tst-wordexp-nocmd \
@@ -8742,7 +8788,7 @@ index 2c598cd20a..1a0e150d99 100644
    tstgetopt \
    # tests
  
-@@ -453,6 +455,8 @@ generated += \
+@@ -453,6 +456,8 @@ generated += \
    tst-rxspencer-no-utf8.mtrace \
    tst-vfork3-mem.out \
    tst-vfork3.mtrace \
@@ -8751,7 +8797,7 @@ index 2c598cd20a..1a0e150d99 100644
    # generated
  endif
  endif
-@@ -488,6 +492,7 @@ tests-special += \
+@@ -488,6 +493,7 @@ tests-special += \
    $(objpfx)tst-pcre-mem.out \
    $(objpfx)tst-rxspencer-no-utf8-mem.out \
    $(objpfx)tst-vfork3-mem.out \
@@ -8759,7 +8805,7 @@ index 2c598cd20a..1a0e150d99 100644
    # tests-special
  endif
  endif
-@@ -771,3 +776,10 @@ $(objpfx)posix-conf-vars-def.h: $(..)scripts/gen-posix-conf-vars.awk \
+@@ -771,3 +777,10 @@ $(objpfx)posix-conf-vars-def.h: $(..)scripts/gen-posix-conf-vars.awk \
  	$(make-target-directory)
  	$(AWK) -f $(filter-out Makefile, $^) > $@.tmp
  	mv -f $@.tmp $@
@@ -8798,6 +8844,51 @@ index 298765a1ff..cf9b80e7c0 100644
  	}
  
        /* Run the handlers registered for the parent.  */
+diff --git a/posix/glob.c b/posix/glob.c
+index 53395c6f21..14b5c4dc98 100644
+--- a/posix/glob.c
++++ b/posix/glob.c
+@@ -1222,7 +1222,10 @@ collated_compare (const void *a, const void *b)
+ /* Prepend DIRNAME to each of N members of ARRAY, replacing ARRAY's
+    elements in place.  Return nonzero if out of memory, zero if successful.
+    A slash is inserted between DIRNAME and each elt of ARRAY,
+-   unless DIRNAME is just "/".  Each old element of ARRAY is freed.  */
++   unless DIRNAME is just "/".  Each old element of ARRAY is freed.
++   If out of memory, ARRAY keeps the elements already replaced and the
++   original ones after them, so the caller can free all of them with
++   globfree.  */
+ static int
+ prefix_array (const char *dirname, char **array, size_t n)
+ {
+@@ -1254,20 +1257,16 @@ prefix_array (const char *dirname, char **array, size_t n)
+     {
+       size_t eltlen = strlen (array[i]) + 1;
+       char *new = malloc (dirlen + 1 + eltlen);
+-      if (new == NULL)
++      if (new != NULL)
+         {
+-          while (i > 0)
+-            free (array[--i]);
+-          return 1;
++          char *endp = mempcpy (new, dirname, dirlen);
++          *endp++ = dirsep_char;
++          mempcpy (endp, array[i], eltlen);
++          free (array[i]);
++          array[i] = new;
+         }
+-
+-      {
+-        char *endp = mempcpy (new, dirname, dirlen);
+-        *endp++ = dirsep_char;
+-        mempcpy (endp, array[i], eltlen);
+-      }
+-      free (array[i]);
+-      array[i] = new;
++      else
++        return 1;
+     }
+ 
+   return 0;
 diff --git a/posix/regcomp.c b/posix/regcomp.c
 index 5380d3c7b9..6595bb3c0d 100644
 --- a/posix/regcomp.c
@@ -8820,6 +8911,137 @@ index 5380d3c7b9..6595bb3c0d 100644
  #endif /* RE_ENABLE_I18N */
    return NULL;
  }
+diff --git a/posix/tst-glob-nospace.c b/posix/tst-glob-nospace.c
+new file mode 100644
+index 0000000000..1768f4f765
+--- /dev/null
++++ b/posix/tst-glob-nospace.c
+@@ -0,0 +1,125 @@
++/* Test glob with injected allocation failures (BZ 34993).
++   Copyright (C) 2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <errno.h>
++#include <fcntl.h>
++#include <glob.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <support/check.h>
++#include <support/namespace.h>
++#include <support/support.h>
++#include <support/temp_file.h>
++#include <support/xunistd.h>
++
++struct shared_data
++{
++  /* Number of malloc calls performed so far.  */
++  volatile unsigned int allocation_count;
++
++  /* If this number is reached, one allocation fails.  */
++  volatile unsigned int failing_allocation;
++};
++
++static struct shared_data *shared;
++
++void *
++malloc (size_t size)
++{
++  if (shared != NULL)
++    {
++      unsigned int count = shared->allocation_count;
++      shared->allocation_count = count + 1;
++      if (count == shared->failing_allocation)
++	{
++	  errno = ENOMEM;
++	  return NULL;
++	}
++    }
++  extern __typeof (malloc) __libc_malloc;
++  return __libc_malloc (size);
++}
++
++/* The pattern, which do_prepare creates.  */
++static char *pattern;
++
++static void
++run_glob (void *ignored)
++{
++  glob_t g;
++  int ret = glob (pattern, 0, NULL, &g);
++  if (shared->failing_allocation == ~0U)
++    {
++      TEST_COMPARE (ret, 0);
++      TEST_COMPARE (g.gl_pathc, 4);
++    }
++  else
++    /* glob skips a directory that opendir fails to allocate memory for,
++       as for any other error opening it.  */
++    TEST_VERIFY (ret == 0 || ret == GLOB_NOSPACE || ret == GLOB_NOMATCH);
++  globfree (&g);
++}
++
++static void
++do_prepare (int argc, char *argv[])
++{
++  /* Two directories with two files each.  */
++  char *dir = support_create_temp_directory ("tst-glob-nospace-");
++  for (char d = 'a'; d <= 'b'; d++)
++    {
++      char *sub = xasprintf ("%s/%c", dir, d);
++      xmkdir (sub, 0700);
++      add_temp_file (sub);
++      for (char f = 'a'; f <= 'b'; f++)
++	{
++	  char *file = xasprintf ("%s/%c", sub, f);
++	  xclose (xopen (file, O_WRONLY | O_CREAT, 0600));
++	  add_temp_file (file);
++	  free (file);
++	}
++      free (sub);
++    }
++  pattern = xasprintf ("%s/*/*", dir);
++  free (dir);
++}
++
++static int
++do_test (void)
++{
++  shared = support_shared_allocate (sizeof (*shared));
++  shared->failing_allocation = ~0U;
++
++  shared->allocation_count = 0;
++  support_isolate_in_subprocess (run_glob, NULL);
++  unsigned int count = shared->allocation_count;
++  printf ("info: successful call performs %u allocations\n", count);
++
++  for (unsigned int i = 0; i < count; i++)
++    {
++      shared->allocation_count = 0;
++      shared->failing_allocation = i;
++      support_isolate_in_subprocess (run_glob, NULL);
++    }
++  shared->failing_allocation = ~0U;
++
++  support_shared_free (shared);
++  return 0;
++}
++
++#define PREPARE do_prepare
++#include <support/test-driver.c>
 diff --git a/posix/tst-regcomp-bracket-free.c b/posix/tst-regcomp-bracket-free.c
 new file mode 100644
 index 0000000000..3c091d8c44
@@ -45047,10 +45269,31 @@ index c00fe0c181..fc30958a0c 100644
    return false;
  }
 diff --git a/sysdeps/powerpc/Makefile b/sysdeps/powerpc/Makefile
-index 5e6cb07ce6..5cdb64f29b 100644
+index 5e6cb07ce6..ba78637930 100644
 --- a/sysdeps/powerpc/Makefile
 +++ b/sysdeps/powerpc/Makefile
-@@ -28,6 +28,11 @@ tst-cache-ppc-static-dlopen-ENV = LD_LIBRARY_PATH=$(objpfx):$(common-objpfx):$(c
+@@ -4,7 +4,7 @@ endif
+ 
+ ifeq ($(subdir),elf)
+ # extra shared linker files to link into dl-allobjs.so and libc
+-sysdep-dl-routines += dl-machine hwcapinfo
++sysdep-dl-routines += dl-machine dl-reloc_overflow hwcapinfo
+ sysdep_routines += dl-machine hwcapinfo
+ # extra shared linker files to link only into dl-allobjs.so
+ sysdep-rtld-routines += dl-machine hwcapinfo
+@@ -14,6 +14,11 @@ mod-tlsopt-powerpc.so-no-z-defs = yes
+ tests += tst-tlsopt-powerpc
+ $(objpfx)tst-tlsopt-powerpc: $(objpfx)mod-tlsopt-powerpc.so
+ 
++tests += tst-reloc-overflow
++modules-names += tst-reloc-overflow-mod tst-reloc-overflow-lib
++$(objpfx)tst-reloc-overflow.out: $(objpfx)tst-reloc-overflow-mod.so
++$(objpfx)tst-reloc-overflow-mod.so: $(objpfx)tst-reloc-overflow-lib.so
++
+ tests-static += tst-cache-ppc-static
+ tests-internal += tst-cache-ppc-static
+ 
+@@ -28,6 +33,11 @@ tst-cache-ppc-static-dlopen-ENV = LD_LIBRARY_PATH=$(objpfx):$(common-objpfx):$(c
  $(objpfx)tst-cache-ppc-static-dlopen.out: $(objpfx)mod-cache-ppc.so
  
  $(objpfx)tst-cache-ppc: $(objpfx)mod-cache-ppc.so
@@ -45075,8 +45318,218 @@ index 1e746a7ab4..6d1d79939d 100644
  	 if (word & (1 << i))
  	   _dl_printf (" %s", _dl_hwcap_string (_DL_HWCAP4_OFFSET + i));
         break;
+diff --git a/sysdeps/powerpc/dl-reloc_overflow.c b/sysdeps/powerpc/dl-reloc_overflow.c
+new file mode 100644
+index 0000000000..bf6355a43a
+--- /dev/null
++++ b/sysdeps/powerpc/dl-reloc_overflow.c
+@@ -0,0 +1,40 @@
++/* Relocation overflow reporting for POWER.
++   Copyright (C) 2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Library General Public License as
++   published by the Free Software Foundation; either version 2 of the
++   License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Library General Public License for more details.
++
++   You should have received a copy of the GNU Library General Public
++   License along with the GNU C Library; see the file COPYING.LIB.  If
++   not, see <https://www.gnu.org/licenses/>.  */
++
++#include <ldsodefs.h>
++
++void
++_dl_reloc_overflow (struct link_map *map, const char *name,
++		    ElfW(Addr) *const reloc_addr, const ElfW(Sym) *refsym)
++{
++  struct dl_exception exc;
++
++  if (refsym != NULL)
++    {
++      const char *strtab = (const void *) D_PTR (map, l_info[DT_STRTAB]);
++      _dl_exception_create_format
++	(&exc, map->l_name, "%s reloc at 0x%lx for symbol `%s' out of range",
++	 name, (unsigned long int) reloc_addr, strtab + refsym->st_name);
++    }
++  else
++    _dl_exception_create_format
++      (&exc, map->l_name, "%s reloc at 0x%lx out of range",
++       name, (unsigned long int) reloc_addr);
++
++  _dl_signal_exception (0, &exc, NULL);
++}
+diff --git a/sysdeps/powerpc/ldsodefs.h b/sysdeps/powerpc/ldsodefs.h
+index 6cc2b9c8a6..01492f1160 100644
+--- a/sysdeps/powerpc/ldsodefs.h
++++ b/sysdeps/powerpc/ldsodefs.h
+@@ -66,4 +66,12 @@ struct La_ppc64v2_retval;
+ 
+ #include_next <ldsodefs.h>
+ 
++/* Signal an error for the relocation NAME at RELOC_ADDR in MAP, whose
++   resolved value does not fit the relocated field.  REFSYM is the
++   referenced symbol, or NULL.  */
++extern void _dl_reloc_overflow (struct link_map *map, const char *name,
++				ElfW(Addr) *const reloc_addr,
++				const ElfW(Sym) *refsym)
++     attribute_hidden __attribute__ ((__noreturn__));
++
+ #endif
+diff --git a/sysdeps/powerpc/powerpc32/dl-machine.c b/sysdeps/powerpc/powerpc32/dl-machine.c
+index faee657f5c..cd36f3ece8 100644
+--- a/sysdeps/powerpc/powerpc32/dl-machine.c
++++ b/sysdeps/powerpc/powerpc32/dl-machine.c
+@@ -23,7 +23,6 @@
+ #include <ldsodefs.h>
+ #include <elf/dynamic-link.h>
+ #include <dl-machine.h>
+-#include <_itoa.h>
+ 
+ /* Stuff for the PLT.  */
+ #define PLT_INITIAL_ENTRY_WORDS 18
+@@ -377,30 +376,6 @@ __elf_machine_fixup_plt (struct link_map *map,
+   return finaladdr;
+ }
+ 
+-void
+-_dl_reloc_overflow (struct link_map *map,
+-		    const char *name,
+-		    Elf32_Addr *const reloc_addr,
+-		    const Elf32_Sym *refsym)
+-{
+-  char buffer[128];
+-  char *t;
+-  t = stpcpy (buffer, name);
+-  t = stpcpy (t, " relocation at 0x00000000");
+-  _itoa_word ((unsigned) reloc_addr, t, 16, 0);
+-  if (refsym)
+-    {
+-      const char *strtab;
+-
+-      strtab = (const void *) D_PTR (map, l_info[DT_STRTAB]);
+-      t = stpcpy (t, " for symbol `");
+-      t = stpcpy (t, strtab + refsym->st_name);
+-      t = stpcpy (t, "'");
+-    }
+-  t = stpcpy (t, " out of range");
+-  _dl_signal_error (0, map->l_name, NULL, buffer);
+-}
+-
+ void
+ __process_machine_rela (struct link_map *map,
+ 			const Elf32_Rela *reloc,
+diff --git a/sysdeps/powerpc/powerpc32/dl-machine.h b/sysdeps/powerpc/powerpc32/dl-machine.h
+index fb7ac9e405..922cb82b74 100644
+--- a/sysdeps/powerpc/powerpc32/dl-machine.h
++++ b/sysdeps/powerpc/powerpc32/dl-machine.h
+@@ -276,12 +276,6 @@ extern void __process_machine_rela (struct link_map *map,
+ 				    int rinfo, bool skip_ifunc)
+   attribute_hidden;
+ 
+-/* Call _dl_signal_error when a resolved value overflows a relocated area.  */
+-extern void _dl_reloc_overflow (struct link_map *map,
+-				const char *name,
+-				Elf32_Addr *const reloc_addr,
+-				const Elf32_Sym *refsym) attribute_hidden;
+-
+ /* Perform the relocation specified by RELOC and SYM (which is fully resolved).
+    LOADADDR is the load address of the object; INFO is an array indexed
+    by DT_* of the .dynamic section info.  */
+diff --git a/sysdeps/powerpc/powerpc64/dl-machine.c b/sysdeps/powerpc/powerpc64/dl-machine.c
+index b99efcc3a7..5e3ef71a33 100644
+--- a/sysdeps/powerpc/powerpc64/dl-machine.c
++++ b/sysdeps/powerpc/powerpc64/dl-machine.c
+@@ -16,51 +16,18 @@
+    License along with the GNU C Library; see the file COPYING.LIB.  If
+    not, see <https://www.gnu.org/licenses/>.  */
+ 
+-#include <string.h>
+-#include <unistd.h>
+ #include <ldsodefs.h>
+-#include <_itoa.h>
+ #include <dl-machine.h>
+ 
+-void
+-_dl_reloc_overflow (struct link_map *map,
+-		    const char *name,
+-		    Elf64_Addr *const reloc_addr,
+-		    const Elf64_Sym *refsym)
+-{
+-  char buffer[1024];
+-  char *t;
+-  t = stpcpy (buffer, name);
+-  /* Notice that _itoa_word() writes characters from the higher address to the
+-     lower address, requiring the destination string to reserve all the
+-     required size before the call.  */
+-  t = stpcpy (t, " reloc at 0x0000000000000000");
+-  _itoa_word ((unsigned long) reloc_addr, t, 16, 0);
+-  if (refsym)
+-    {
+-      const char *strtab;
+-
+-      strtab = (const void *) D_PTR (map, l_info[DT_STRTAB]);
+-      t = stpcpy (t, " for symbol `");
+-      t = stpcpy (t, strtab + refsym->st_name);
+-      t = stpcpy (t, "'");
+-    }
+-  t = stpcpy (t, " out of range");
+-  _dl_signal_error (0, map->l_name, NULL, buffer);
+-}
+-
+ #if _CALL_ELF == 2
+ void
+ _dl_error_localentry (struct link_map *map, const Elf64_Sym *refsym)
+ {
+-  char buffer[1024];
+-  char *t;
+-  const char *strtab;
++  const char *strtab = (const void *) D_PTR (map, l_info[DT_STRTAB]);
+ 
+-  strtab = (const void *) D_PTR (map, l_info[DT_STRTAB]);
+-  t = stpcpy (buffer, "expected localentry:0 `");
+-  t = stpcpy (t, strtab + refsym->st_name);
+-  t = stpcpy (t, "'");
+-  _dl_signal_error (0, map->l_name, NULL, buffer);
++  struct dl_exception exc;
++  _dl_exception_create_format (&exc, map->l_name, "expected localentry:0 `%s'",
++			       strtab + refsym->st_name);
++  _dl_signal_exception (0, &exc, NULL);
+ }
+ #endif
+diff --git a/sysdeps/powerpc/powerpc64/dl-machine.h b/sysdeps/powerpc/powerpc64/dl-machine.h
+index 2b6f5d2b08..1bf105e108 100644
+--- a/sysdeps/powerpc/powerpc64/dl-machine.h
++++ b/sysdeps/powerpc/powerpc64/dl-machine.h
+@@ -456,7 +456,8 @@ elf_machine_runtime_setup (struct link_map *map, struct r_scope_elem *scope[],
+ 
+ #if _CALL_ELF == 2
+ extern void attribute_hidden _dl_error_localentry (struct link_map *map,
+-						   const Elf64_Sym *refsym);
++						   const Elf64_Sym *refsym)
++     __attribute__ ((__noreturn__));
+ 
+ /* If the PLT entry resolves to a function in the same object, return
+    the target function's local entry point offset if usable.  */
+@@ -619,11 +620,6 @@ ppc_init_fake_thread_pointer (void)
+ 
+ #define dont_expect(X) __builtin_expect ((X), 0)
+ 
+-extern void attribute_hidden _dl_reloc_overflow (struct link_map *map,
+-						 const char *name,
+-						 Elf64_Addr *const reloc_addr,
+-						 const Elf64_Sym *refsym);
+-
+ static inline void __attribute__ ((always_inline))
+ elf_machine_rela_relative (Elf64_Addr l_addr, const Elf64_Rela *reloc,
+ 			   void *const reloc_addr_arg)
 diff --git a/sysdeps/powerpc/powerpc64/le/Makefile b/sysdeps/powerpc/powerpc64/le/Makefile
-index 9d568d4f44..b77775cf95 100644
+index 9d568d4f44..5f6c8a0afd 100644
 --- a/sysdeps/powerpc/powerpc64/le/Makefile
 +++ b/sysdeps/powerpc/powerpc64/le/Makefile
 @@ -129,6 +129,10 @@ CFLAGS-tst-strtod-round.c += $(type-float128-CFLAGS)
@@ -45090,6 +45543,27 @@ index 9d568d4f44..b77775cf95 100644
  CFLAGS-tst-strtod6.c += $(type-float128-CFLAGS)
  CFLAGS-tst-strfrom.c += $(type-float128-CFLAGS)
  CFLAGS-tst-strfrom-locale.c += $(type-float128-CFLAGS)
+@@ -233,4 +237,20 @@ ifeq (no,$(build-hardcoded-path-in-tests))
+ tests-container += tst-glibc-hwcaps-cache
+ endif
+ 
++tests += tst-localentry
++modules-names += tst-localentry-mod tst-localentry-callee \
++		 tst-localentry-callee-v0
++
++# Both callees share a soname, so the module records a DT_NEEDED on
++# tst-localentry-callee.so while being linked against the v0 definition.
++LDFLAGS-tst-localentry-callee-v0.so += -Wl,-soname,tst-localentry-callee.so
++LDFLAGS-tst-localentry-mod.so += -Wl,--plt-localentry
++# ld only applies the localentry:0 optimization to TOC-based calls, so
++# PC-relative code (the default for power10) would not exercise the check.
++CFLAGS-tst-localentry-mod.c += -mno-pcrel
++
++$(objpfx)tst-localentry.out: $(objpfx)tst-localentry-mod.so \
++			     $(objpfx)tst-localentry-callee.so
++$(objpfx)tst-localentry-mod.so: $(objpfx)tst-localentry-callee-v0.so
++
+ endif # $(subdir) == elf
 diff --git a/sysdeps/powerpc/powerpc64/le/power10/memchr.S b/sysdeps/powerpc/powerpc64/le/power10/memchr.S
 deleted file mode 100644
 index 53e5716d72..0000000000
@@ -45756,6 +46230,215 @@ index d4ba76acae..6e09fcb7f2 100644
  
  	.p2align 5
  L(ret0):
+diff --git a/sysdeps/powerpc/powerpc64/le/tst-localentry-callee-v0.S b/sysdeps/powerpc/powerpc64/le/tst-localentry-callee-v0.S
+new file mode 100644
+index 0000000000..cafd828441
+--- /dev/null
++++ b/sysdeps/powerpc/powerpc64/le/tst-localentry-callee-v0.S
+@@ -0,0 +1,36 @@
++/* Callee with a local entry point of zero, used at link time.
++   Copyright (C) 2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include "tst-localentry-name.h"
++
++/* The modules required st_other to have localentry:0, because that is what
++   makes ld optimize the module's call under --plt-localentry.
++
++   This is written in assembly to assure the code generation decision
++   regardless of compiler flags (like stack protection) which change how
++   the leaf function returns the value.  */
++
++	.abiversion 2
++	.section	".text"
++	.globl	LOCALENTRY_SYMBOL
++	.type	LOCALENTRY_SYMBOL, @function
++LOCALENTRY_SYMBOL:
++	.localentry	LOCALENTRY_SYMBOL, 0
++	li	3, 42
++	blr
++	.size	LOCALENTRY_SYMBOL, .-LOCALENTRY_SYMBOL
+diff --git a/sysdeps/powerpc/powerpc64/le/tst-localentry-callee.S b/sysdeps/powerpc/powerpc64/le/tst-localentry-callee.S
+new file mode 100644
+index 0000000000..a1b8f6ff4e
+--- /dev/null
++++ b/sysdeps/powerpc/powerpc64/le/tst-localentry-callee.S
+@@ -0,0 +1,35 @@
++/* Callee with a non-zero local entry point, substituted at run time.
++   Copyright (C) 2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include "tst-localentry-name.h"
++
++/* The same symbol with a global entry sequence that sets up r2, so st_other
++   says localentry:8.  Resolving the module's optimized call to this
++   definition is the ABI violation ld.so has to reject.  */
++
++	.abiversion 2
++	.section	".text"
++	.globl	LOCALENTRY_SYMBOL
++	.type	LOCALENTRY_SYMBOL, @function
++LOCALENTRY_SYMBOL:
++0:	addis	2, 12, .TOC.-0b@ha
++	addi	2, 2, .TOC.-0b@l
++	.localentry	LOCALENTRY_SYMBOL, .-LOCALENTRY_SYMBOL
++	li	3, 43
++	blr
++	.size	LOCALENTRY_SYMBOL, .-LOCALENTRY_SYMBOL
+diff --git a/sysdeps/powerpc/powerpc64/le/tst-localentry-mod.c b/sysdeps/powerpc/powerpc64/le/tst-localentry-mod.c
+new file mode 100644
+index 0000000000..497070f9b0
+--- /dev/null
++++ b/sysdeps/powerpc/powerpc64/le/tst-localentry-mod.c
+@@ -0,0 +1,27 @@
++/* Module whose PLT call was optimized for a localentry:0 callee.
++   Copyright (C) 2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include "tst-localentry-name.h"
++
++extern int LOCALENTRY_SYMBOL (void);
++
++int
++call_it (void)
++{
++  return LOCALENTRY_SYMBOL ();
++}
+diff --git a/sysdeps/powerpc/powerpc64/le/tst-localentry-name.h b/sysdeps/powerpc/powerpc64/le/tst-localentry-name.h
+new file mode 100644
+index 0000000000..0587f914cc
+--- /dev/null
++++ b/sysdeps/powerpc/powerpc64/le/tst-localentry-name.h
+@@ -0,0 +1,41 @@
++/* Overly long symbol name shared by the local entry point test.
++   Copyright (C) 2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#ifndef _TST_LOCALENTRY_NAME_H
++#define _TST_LOCALENTRY_NAME_H 1
++
++#define CAT_(a, b) a##b
++#define CAT(a, b) CAT_(a, b)
++
++#define N16   xxxxxxxxxxxxxxxx
++#define N32   CAT (N16, N16)
++#define N64   CAT (N32, N32)
++#define N128  CAT (N64, N64)
++#define N256  CAT (N128, N128)
++#define N512  CAT (N256, N256)
++#define N1024 CAT (N512, N512)
++#define N2048 CAT (N1024, N1024)
++#define N4096 CAT (N2048, N2048)
++#define N8192 CAT (N4096, N4096)
++
++#define LOCALENTRY_SYMBOL CAT (tst_localentry_symbol_, N8192)
++
++#define STR_(x) #x
++#define STR(x) STR_(x)
++
++#endif
+diff --git a/sysdeps/powerpc/powerpc64/le/tst-localentry.c b/sysdeps/powerpc/powerpc64/le/tst-localentry.c
+new file mode 100644
+index 0000000000..f3619ead26
+--- /dev/null
++++ b/sysdeps/powerpc/powerpc64/le/tst-localentry.c
+@@ -0,0 +1,40 @@
++/* Check the message for a local entry point mismatch (bug 34541).
++   Copyright (C) 2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <dlfcn.h>
++#include <string.h>
++#include <support/check.h>
++
++#include "tst-localentry-name.h"
++
++static int
++do_test (void)
++{
++  void *h = dlopen ("tst-localentry-mod.so", RTLD_NOW);
++  TEST_VERIFY (h == NULL);
++
++  const char *msg = dlerror ();
++  TEST_VERIFY_EXIT (msg != NULL);
++
++  TEST_VERIFY (strstr (msg, STR (LOCALENTRY_SYMBOL)) != NULL);
++  TEST_VERIFY (strstr (msg, "expected localentry:0") != NULL);
++
++  return 0;
++}
++
++#include <support/test-driver.c>
 diff --git a/sysdeps/powerpc/powerpc64/multiarch/Makefile b/sysdeps/powerpc/powerpc64/multiarch/Makefile
 index b847c19049..9072b0d23a 100644
 --- a/sysdeps/powerpc/powerpc64/multiarch/Makefile
@@ -45847,6 +46530,161 @@ index d7026c12e2..bb25bc75b8 100644
     This file is part of the GNU C Library.
  
     The GNU C Library is free software; you can redistribute it and/or
+diff --git a/sysdeps/powerpc/tst-reloc-overflow-lib.c b/sysdeps/powerpc/tst-reloc-overflow-lib.c
+new file mode 100644
+index 0000000000..217e5bb591
+--- /dev/null
++++ b/sysdeps/powerpc/tst-reloc-overflow-lib.c
+@@ -0,0 +1,21 @@
++/* Definition of the symbol the relocation overflow test refers to.
++   Copyright (C) 2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include "tst-reloc-overflow-name.h"
++
++int OVERFLOW_SYMBOL = 42;
+diff --git a/sysdeps/powerpc/tst-reloc-overflow-mod.S b/sysdeps/powerpc/tst-reloc-overflow-mod.S
+new file mode 100644
+index 0000000000..5595ac20c4
+--- /dev/null
++++ b/sysdeps/powerpc/tst-reloc-overflow-mod.S
+@@ -0,0 +1,29 @@
++/* Module with an out of range R_PPC*_ADDR16 relocation.
++   Copyright (C) 2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include "tst-reloc-overflow-name.h"
++
++/* _dl_reloc_overflow is only reached for relocation types that store an
++   address into a field narrower than a pointer.  */
++
++	.data
++	.globl	refword
++	.type	refword, @object
++refword:
++	.short	OVERFLOW_SYMBOL
++	.size	refword, 2
+diff --git a/sysdeps/powerpc/tst-reloc-overflow-name.h b/sysdeps/powerpc/tst-reloc-overflow-name.h
+new file mode 100644
+index 0000000000..7eb010f774
+--- /dev/null
++++ b/sysdeps/powerpc/tst-reloc-overflow-name.h
+@@ -0,0 +1,41 @@
++/* Overly long symbol name shared by the relocation overflow test.
++   Copyright (C) 2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#ifndef _TST_RELOC_OVERFLOW_NAME_H
++#define _TST_RELOC_OVERFLOW_NAME_H 1
++
++#define CAT_(a, b) a##b
++#define CAT(a, b) CAT_(a, b)
++
++#define N16   xxxxxxxxxxxxxxxx
++#define N32   CAT (N16, N16)
++#define N64   CAT (N32, N32)
++#define N128  CAT (N64, N64)
++#define N256  CAT (N128, N128)
++#define N512  CAT (N256, N256)
++#define N1024 CAT (N512, N512)
++#define N2048 CAT (N1024, N1024)
++#define N4096 CAT (N2048, N2048)
++#define N8192 CAT (N4096, N4096)
++
++#define OVERFLOW_SYMBOL CAT (tst_reloc_overflow_symbol_, N8192)
++
++#define STR_(x) #x
++#define STR(x) STR_(x)
++
++#endif
+diff --git a/sysdeps/powerpc/tst-reloc-overflow.c b/sysdeps/powerpc/tst-reloc-overflow.c
+new file mode 100644
+index 0000000000..99d3289330
+--- /dev/null
++++ b/sysdeps/powerpc/tst-reloc-overflow.c
+@@ -0,0 +1,40 @@
++/* Check the message for an out of range relocation (bug 34541).
++   Copyright (C) 2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <dlfcn.h>
++#include <string.h>
++#include <support/check.h>
++
++#include "tst-reloc-overflow-name.h"
++
++static int
++do_test (void)
++{
++  void *h = dlopen ("tst-reloc-overflow-mod.so", RTLD_NOW);
++  TEST_VERIFY (h == NULL);
++
++  const char *msg = dlerror ();
++  TEST_VERIFY_EXIT (msg != NULL);
++
++  TEST_VERIFY (strstr (msg, STR (OVERFLOW_SYMBOL)) != NULL);
++  TEST_VERIFY (strstr (msg, "out of range") != NULL);
++
++  return 0;
++}
++
++#include <support/test-driver.c>
 diff --git a/sysdeps/pthread/Makefile b/sysdeps/pthread/Makefile
 index 04ea56559e..830d9cb878 100644
 --- a/sysdeps/pthread/Makefile

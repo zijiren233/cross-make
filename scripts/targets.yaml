@@ -11,14 +11,14 @@ defaults:
   MPFR_VER: "4.2.2"
   ISL_VER: "0.28"
   ZSTD_VER: "1.6.0"
-  LINUX_VER: "6.12.119"
+  LINUX_VER: "6.12.121"
   MUSL_VER: "1.2.6"
   GLIBC_VER: "2.42"
   MINGW_VER: "v14.0.0"
   FREEBSD_VER: "14.5"
   NETBSD_VER: "11.1"
   # clang toolchain mode (scripts/build.sh -e clang, litecross/Makefile.clang)
-  LLVM_VER: "23.1.6"
+  LLVM_VER: "23.1.7"
   ZLIB_VER: "1.4"
   LIBXML2_VER: "2.15.4"
 
@@ -2408,23 +2408,23 @@ targets:
     FREEBSD_VER: "14.5"
 
   # ============================================================================
-  # FreeBSD 15 targets (FREEBSD_VER: 15.1)
+  # FreeBSD 15 targets (FREEBSD_VER: 15.2)
   # Note: FreeBSD 15 dropped support for i386 and 32-bit powerpc
   # ============================================================================
   - TARGET: x86_64-unknown-freebsd15
-    FREEBSD_VER: "15.1"
+    FREEBSD_VER: "15.2"
 
   - TARGET: aarch64-unknown-freebsd15
-    FREEBSD_VER: "15.1"
+    FREEBSD_VER: "15.2"
 
   - TARGET: powerpc64-unknown-freebsd15
-    FREEBSD_VER: "15.1"
+    FREEBSD_VER: "15.2"
 
   - TARGET: powerpc64le-unknown-freebsd15
-    FREEBSD_VER: "15.1"
+    FREEBSD_VER: "15.2"
 
   - TARGET: riscv64-unknown-freebsd15
-    FREEBSD_VER: "15.1"
+    FREEBSD_VER: "15.2"
 
   # ============================================================================
   # NetBSD 11 targets (NETBSD_VER: 11.1)

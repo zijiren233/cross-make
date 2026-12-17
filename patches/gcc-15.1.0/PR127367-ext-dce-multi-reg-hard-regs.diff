@@ -1,0 +1,64 @@
+From 9aa2f79be953af52b1fb9946493e50db84090326 Mon Sep 17 00:00:00 2001
+From: Zhongyao Chen <chenzhongyao.hit@gmail.com>
+Date: Fri, 18 Sep 2026 15:57:01 -0600
+Subject: [PATCH] [PATCH] ext-dce: Mark all spanned hard registers live for
+ multi-reg references [PR127367]
+
+In pr127367, ext-dce sees multi-reg hard regs like (reg:TI a0) in call
+fusage on riscv64.  It fails to record a1 in livenow, so the preceding
+extensions are wrongly eliminated.
+
+This patch uses an iteration over all spanned hard registers (via
+end_hard_regno) to mark their chunks live for HARD_REGISTER_P.
+
+	PR rtl-optimization/127367
+
+gcc/ChangeLog:
+
+	* ext-dce.cc: Include regs.h.
+	(ext_dce_process_uses): Handle multi-register hard regs.
+
+gcc/testsuite/ChangeLog:
+
+	* gcc.dg/torture/pr127367.c: New test.
+
+Signed-off-by: Zhongyao Chen <chen.zhongyao@zte.com.cn>
+(cherry picked from commit a87de1ad7ab071584907f123ffd7940b3f74f17c)
+The hunk that adds the include is regenerated for 15.1.0, whose
+ext-dce.cc has no #include "target.h" to anchor it on.
+
+---
+ gcc/ext-dce.cc | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/gcc/ext-dce.cc b/gcc/ext-dce.cc
+--- a/gcc/ext-dce.cc
++++ b/gcc/ext-dce.cc
+@@ -35,6 +35,7 @@
+ #include "print-rtl.h"
+ #include "dbgcnt.h"
+ #include "diagnostic-core.h"
++#include "regs.h"
+ 
+ /* These should probably move into a C++ class.  */
+ static vec<bitmap_head> livein;
+@@ -897,7 +898,16 @@
+       /* If we have a register reference that is not otherwise handled,
+ 	 just assume all the chunks are live.  */
+       else if (REG_P (x))
+-	bitmap_set_range (livenow, REGNO (x) * 4, group_limit (x));
++	{
++	  if (HARD_REGISTER_P (x))
++	    {
++	      unsigned int end = end_hard_regno (GET_MODE (x), REGNO (x));
++	      for (unsigned int r = REGNO (x); r < end; r++)
++		bitmap_set_range (livenow, r * 4, 4);
++	    }
++	  else
++	    bitmap_set_range (livenow, REGNO (x) * 4, group_limit (x));
++	}
+     }
+ }
+ 
+-- 
+2.56.1

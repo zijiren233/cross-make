@@ -22,7 +22,7 @@ In scope:
 - the version variables of the Makefile and of `scripts/targets.yaml`;
 - the archives in `hashes/`;
 - the patch directories in `patches/`;
-- `scripts/update-glibc-patches.sh` and `scripts/update-glibc-217-centos.sh`;
+- `scripts/update-glibc-patches.sh`, `scripts/update-glibc-217-centos.sh` and `scripts/update-gcc-patches.sh`;
 - the settings of `litecross/Makefile.gcc` and of the workflows that a version change forces.
 
 Deliverables:
@@ -56,7 +56,7 @@ The table is the whole pass. The sections below have the details, and each ends 
 |---|---|---|
 | [3.1](#31-prepare) | worktree, tools, free disk, the rule for porting | a clean branch |
 | [3.2](#32-inventory) | list carried and published versions | the versions to bump or add |
-| [3.3](#33-refresh-the-trackers) | refresh the glibc and binutils trackers | commits `chore: bump … patches` |
+| [3.3](#33-refresh-the-trackers) | refresh the glibc, binutils and GCC trackers | commits `chore: bump … patches` |
 | [3.4](#34-survey-the-reference-projects) | apply-test the patches of the reference projects | the candidate table |
 | [3.5](#35-check-the-tree-against-itself) | compare our patch directories version against version, lint | the list of lost or broken patches |
 | [3.6](#36-bump-and-add-versions) | archives, hashes, patch directories, every place that names a version | commits `feat:` and `chore: bump …` |
@@ -96,7 +96,7 @@ grep -nE '^[A-Z_]+_VER = ' Makefile
 ls patches
 ```
 
-Compare with what each component publishes (section 5.1). Note the archive format of a new version when you note the version: GCC, mpfr, mpc, binutils and the NetBSD sets changed formats between versions. Not every component moves.
+Compare with what each component publishes (section 5.1). Compare per series, not only at the default: the audit of 2026-12 found that GCC 9 to 13 had each ended with a release the tree lacked (9.5.0, 10.5.0, 11.5.0, 12.5.0, 13.5.0), and the second look before the commit found binutils 2.46.1, the last release of its series, and FreeBSD 15.2. The package of a series in Debian names its last release. The directories of a FreeBSD release are named `<version>-RELEASE`; a pattern for bare version numbers skips the component without a word, so make sure the inventory prints a line for every component. Note the archive format of a new version when you note the version: GCC, mpfr, mpc, binutils and the NetBSD sets changed formats between versions. Not every component moves on.
 
 Check that the Makefile and `targets.yaml` agree on the defaults; they have drifted before.
 
@@ -120,7 +120,17 @@ git diff binutils-2_47 origin/binutils-2_47-branch > <tree>/patches/binutils-2.4
 
 It is dropped when the next release is out.
 
-After the refresh, run `flow` (section 4.4) on the affected directories: a tracker can make a standalone patch redundant, which then shows as `Reversed (or previously applied) detected`.
+The tracker of GCC 16.2.0 is a list of commits: the branch regenerates `gcc/configure` and touches files that patches of the tree touch too, so a plain `git diff` does not apply. `patches/gcc-16.2.0/git-updates.patch` carries every commit of the branch after the release, one section per commit in the order of the branch, with the message of the commit and the part of its change that lies in what the tree builds: the C and C++ front ends, the middle end, aarch64, arm, x86, riscv and LoongArch, libstdc++ and libgcc. The other front ends and targets, testsuites, manuals, message catalogs and ChangeLogs stay out. The comment lines at the top list the commits.
+
+```sh
+GCC_GIT=<clone that has the tag and the branch> scripts/update-gcc-patches.sh 16.2.0
+```
+
+Without `GCC_GIT` the script fetches the tag and the branch into a temporary clone. It extracts the release from `sources/`, applies the other files of the patch directory the way the Makefile does, and writes the sections that apply without fuzz on that tree. It names the commits it left out: those whose change a standalone patch of the directory already carries (the `CVE-*.diff` and `PR*.diff` files), and any that does not apply, which also makes it exit with an error. A commit of the second kind lacks one that is not there, or is at odds with a patch of the tree: read it before the file is committed.
+
+The list is complete on purpose. A list of the wrong-code and crash fixes alone was tried first: every section applied cleanly, and the compiler did not build, because four of them needed a fifth that the list had left out. Nothing in the patches showed it. The release branch takes fixes only, and upstream builds and tests its tip for every target, so the whole delta of these directories is the state with the fewest surprises. Debian's GCC package carries the release branch this way too (`git-updates.diff`). The file is dropped when 16.3.0 is out.
+
+After the refresh, run `flow` (section 4.4) on the directory: a tracker can make a standalone patch redundant, which then shows as `Reversed (or previously applied) detected`. Compare the branch heads with the trackers once more before the commit. While the audit of 2026-12 was under way, the four maintained glibc branches took the two CVE fixes it had just backported to 2.41 to 2.44, and the backports of those four versions had to go. `git ls-remote` is enough for the comparison.
 
 ### 3.4 Survey the reference projects
 
@@ -357,6 +367,7 @@ sys.exit(1 if bad else 0)
 | Change | Build |
 |---|---|
 | GCC, its in-tree libraries, a shared GCC patch | default GCC on one musl and one glibc target; the newest GCC; the oldest GCC that still builds (section 6.3) |
+| `litecross/Makefile.gcc`, `scripts/build.sh`, a GCC patch that touches a file of the host side | one native and one Canadian toolchain (below) |
 | glibc version, glibc patches | one `-<version>` ID for the version; `x86_64-linux-gnu-2.17` when the aggregate changed |
 | NetBSD | all six NetBSD targets: the sysroot handling differs per architecture |
 | FreeBSD, mingw-w64 | one target of the family |
@@ -386,7 +397,28 @@ Rules for running several builds:
 - One work directory per run, and a bounded number of parallel jobs.
 - Judge a run by its own log, not by a status file that an earlier run of the same name left behind.
 
-State the limits in the report. A build proves that the toolchain compiles and links a hello world for the target, on the host it ran on. The native toolchains and the Canadian cross builds are outside what a local pass can see, and so is every other host.
+**The three build modes.** GCC is built in three modes, and a cross build alone does not show what a change does to the other two:
+
+| Mode | Arguments | The product runs on | The sources of GCC are compiled by |
+|---|---|---|---|
+| cross | `-T <target>` | the machine | the compiler of the machine |
+| native | `-N -T <target>` | the target | the cross toolchain of the target |
+| Canadian | `-H <host> -K -T <target>` | the host | the cross toolchains of the host and of the target |
+
+Patches are chosen by the target in all three (section 7.3), and the host side of GCC is compiled against the headers of the host, which is the machine, the target and `<host>` in turn (section 7.4). Two kinds of patch need a look for that reason:
+
+- A patch that exists because of the headers of one system needs no target suffix when a file of the host side is among those it fixes. With a suffix, a build whose host has those headers skips it for every other target. List the suffixed patches that touch the host side before the builds.
+- A patch that makes the sources compile is tried against the compiler of the machine only. The other two modes compile with an installed cross toolchain, with the `g++` of an Alpine container for the build tools in CI (section 7.6), so the builds below try such a patch against those.
+
+CI builds the two modes for the default GCC version, with the cross toolchains that the same run has built for the tag. Do the same locally:
+
+1. Build the cross toolchains of the target and of one host into one dist directory. On macOS, take a Linux host or a Windows host, whose system is not the machine's.
+2. Build the native toolchain (`-N -T <target>`) and a Canadian one (`-H <host> -K -T <target>`). `-K` takes a cross toolchain from the dist directory before one in `PATH`, as the native build does, so a cross compiler of the same name from a package manager does not get in the way.
+3. For another GCC version than the default, build the cross toolchains of that version under a `CROSS_DIST_NAME_SUFFIX` and pass the suffix to the two builds. The target libraries are compiled by the cross toolchain that the build finds, and it has to be of the GCC version being built: `build.sh` prints the two versions when it is not (section 8). A second product of the same kind for the same target needs another `NATIVE_DIST_NAME_SUFFIX` or `CANADIAN_DIST_NAME_SUFFIX`.
+
+`build.sh` prints `build native <target> success` and `build canadian cross <target> success` and runs no smoke test for them: compile and run a C and a C++17 program with each product where it runs, in a container of its architecture or in Wine for a Windows host, before the report calls it built. On an arm64 machine, the Wine 10.0 of Debian runs x86_64 Windows programs by interpretation only, and the first start of a prefix did not finish in five minutes. Take an x86_64 container under the emulator instead.
+
+State the limits in the report. A build proves that the toolchain compiles and links a hello world for the target, on the hosts that were built. Every other host is outside what a local pass can see; CI builds the matrix.
 
 ### 3.11 Commit and report
 
@@ -572,7 +604,7 @@ The table is the evidence for the report and spares the next pass the same readi
 
 | Component | Releases | Take from the references |
 |---|---|---|
-| GCC | `https://ftp.gnu.org/gnu/gcc/` | Alpine `main/gcc` for what a minimal set looks like and for the patches dropped at an upgrade; Debian `gcc-<N>-debian` and Fedora for libstdc++ fixes and backports of the same version; OpenEmbedded Core for CVE backports; crosstool-NG for cross-build fixes of old versions; MSYS2 for the mingw-only fixes; the original musl-cross-make for changes to the build system |
+| GCC | `https://ftp.gnu.org/gnu/gcc/`, branch `releases/gcc-<N>` on `gcc.gnu.org` | the release-branch tracker (section 3.3), which Debian's GCC package also carries as `git-updates.diff` ("Update to git <date> from the gcc-<N> branch"); Alpine `main/gcc` for what a minimal set looks like and for the patches dropped at an upgrade; Debian `gcc-<N>-debian` and Fedora for libstdc++ fixes and backports of the same version; OpenEmbedded Core for CVE backports; crosstool-NG for cross-build fixes of old versions; MSYS2 for the mingw-only fixes; the original musl-cross-make for changes to the build system |
 | binutils | `https://ftp.gnu.org/gnu/binutils/`, branches on sourceware | the release-branch tracker; Debian branches for crashes in old versions; crosstool-NG for the DWARF fix in 2.35; OpenEmbedded Core for CVE backports; MSYS2 for the mingw-only `ld` fixes |
 | glibc | `https://ftp.gnu.org/gnu/glibc/`, branches on sourceware | the release-branch tracker; the advisories; Debian and Ubuntu for CVE backports and fixes to old versions; for 2.17 the CentOS 7 patch stack |
 | musl | `https://musl.libc.org/` | Alpine `main/musl`, and only what Alpine carries (rule 6) |
@@ -634,22 +666,29 @@ Keep the flavour suffixes: `-musl.diff` for musl-only changes, `-mingw.diff` for
 
 A new GCC version gets the patch directory of the nearest version. What differs between versions:
 
+- Two files are for the native and the Canadian builds, which compile GCC with an installed compiler; a cross build never exercises them. `0000-nostdinc.diff` gives `-nostdinc++` to the compiler of libstdc++ (section 8): 11.4.0, 11.5.0, 14.2.0 to 14.4.0, 15.2.0, 15.3.0 and 16.2.0 carry it, and a new version starts with the file of the release before. `0007-abort.diff` comments the `abort()` macro out of `gcc/system.h` for a mingw host: 11.4.0 and 11.5.0 carry it, and GCC 13 has the upstream change, so later versions need none.
 - GCC 16 and later: the libc configure gets `-fno-link-libatomic` (`LIBC_CC_FOR_BUILD`), because GCC 16 links libatomic into every link before libatomic exists.
-- GCC 12.2 to 15.2 need `libcody-Make-it-buildable-by-C++11-to-C++26.diff` on a host compiler whose default C++ dialect is C++20 or newer, as GCC 16. The fix is upstream's (2025-11-21) and is in the releases from 15.3 on. The three libcody files are the same in 12.2.0, 13.2.0, 14.2.0, 14.3.0, 15.1.0 and 15.2.0, so one patch serves the six directories.
-- GCC 12.2 to 14.3 need the fixes of the include order in `gcc/system.h` with a current libstdc++ on the host, as GCC 16: `build-Include-safe-ctype.h-after-C++-standard-headers.diff` for 12.2 and 13.2, `build-Move-sstream-and-memory-include-above-safe-ctype.h.diff` for 12.2 to 14.3. `safe-ctype.h` defines `toupper` and `tolower` as macros, which breaks the declarations that `<memory>` pulls in from `<locale_facets.h>`, so the C++ headers have to come first. Both changes are upstream's and in GCC 15; the file for 12.2.0 is a port without the `<sstream>` part, which GCC 12 has not. GCC 11 and older include no `<memory>` there.
+- GCC 11.2 to 13.2, 14.2, 14.3 and 15.1 to 15.2 need `libcody-Make-it-buildable-by-C++11-to-C++26.diff` on a host compiler whose default C++ dialect is C++20 or newer, as GCC 16. The fix is upstream's (2025-11-21) and is in 13.5.0, 14.4 and in the releases from 15.3 on; the 11 and 12 branches had been closed before, and GCC 10 and older have no `libcody`. The three libcody files are the same in 11.2.0 to 12.5.0, 13.2.0, 14.2.0, 14.3.0, 15.1.0 and 15.2.0, so one patch serves the eleven directories.
+- GCC 11.2 to 13.2 and 14.2 to 14.3 need the fixes of the include order in `gcc/system.h` with a current libstdc++ on the host, as GCC 16: `build-Include-safe-ctype.h-after-C++-standard-headers.diff` for 11.2 to 13.2, `build-Move-sstream-and-memory-include-above-safe-ctype.h.diff` for 12.2 to 14.3, and `build-Move-memory-include-above-safe-ctype.h.diff` for 11.2 to 11.5. `safe-ctype.h` defines `toupper` and `tolower` as macros, which breaks the declarations that `<memory>` pulls in from `<locale_facets.h>`, so the C++ headers have to come first. Both changes are upstream's and in GCC 15, and 11.5.0, 12.5.0 and 13.5.0 have the first; the other files are ports. The one for 12.2.0 leaves out the `<sstream>` part, which GCC 12 has not. GCC 11 has no `INCLUDE_MEMORY`: `<memory>` comes through `unique-ptr.h` and through `libcody/cody.hh`, so the port includes it under `INCLUDE_MEMORY` and adds that define to the three files of the C++ front end that reach `cody.hh`, as GCC 12 does. The files of 11.4.0 and 11.5.0 expect the `#include <pthread.h>` that the mapper calloc patch puts there, which 11.2.0 and 11.3.0 have not. GCC 10 and older include no `<memory>` there.
 - mingw targets: `--enable-tls` only for x86 with GCC 14.3 and later (`TLS_CONFIG`); the other mingw targets use the emulated TLS of libgcc.
 - aarch64-w64-mingw32: GCC 16.2.0 is the first version with a 64-bit `long double`. No released GCC has SEH for that target, so C++ exceptions and `std::thread` do not work there; the clang toolchain is the answer for C++ on Windows on ARM.
-- GCC 14.3, 15.2 and 15.3 carry `0013-native-tls-mingw.diff`; 15.2 and 15.3 also `0017-mingw-fix-tls-fdata-sections-mingw.diff`.
+- GCC 14.3, 14.4, 15.2 and 15.3 carry `0013-native-tls-mingw.diff`; 15.2 and 15.3 also `0017-mingw-fix-tls-fdata-sections-mingw.diff`.
 - The SEH and CodeView fixes of MSYS2 are mingw-only: `0030-i386-keep-seh-for-sysv-abi-functions-mingw.diff` and `0032-fix-codeview-crashes-mingw.diff`.
 - GCC 11.3 and 11.4 need a cast in libiberty for a current host compiler (`0008-libiberty-mach-o-set-32-cast.diff`).
+- GCC 6.5 to 11.5 need the aarch64 Darwin host of upstream commit 834c8749ced (the same change without its header for 6.5.0), or `xgcc` does not link on an arm64 macOS host: the `…-darwin-aarch64-self-host-driver` patch for 6.5 to 10.5, `0006-apple-silicon.patch` for 11.2 to 11.5. GCC 12 has the change.
 - GCC 10.3 needs the include and library directory of `--with-zstd` passed to the build (`0009-with-zstd-prefix.diff`), or `lto1` fails to link.
 - On macOS hosts, GCC 9.2 and older need `-Wl,-undefined,dynamic_lookup` for the libcc1 plugin.
 - GCC 6 needs an explicit `#include <isl/val.h>` in `gcc/graphite.h`.
 - The oldest version known to build on a current host is 6.5.0, on musl. GCC 5 and older do not build against the current isl.
-- The patch directories of 12.2.0 have an incomplete musl set.
+- The patch directories of 12.2.0 and 12.5.0 have an incomplete musl set.
+- GCC 9.5.0, 10.5.0, 11.5.0, 12.5.0 and 13.5.0 are the last releases of their series, and the releases Debian packages for them. They got the patch directory of the release before, less what the release contains: 11.5.0 the libiberty cast and the first include order fix, 13.5.0 the three fixes for a current host, the i386 early-clobber fix of PR 110792 and the two LoongArch linker changes. Two files of 13.2.0 have no target in 13.5.0: `1008-DP-Use-push-state-pop-state-for-gold…`, because configure writes `libsanitizer.spec` with `--push-state` and `--pop-state` there, and the libgccjit file, which Alpine's later sets do not carry either.
 - GCC 16.2.0 carries `PR128472-s390-libgcc-disable-decimal-float.diff`, upstream's fix for the libgcc build of s390x with `--disable-decimal-float`: the `_Float16` support of GCC 16 added conversions to and from decimal float, which fail without it. The fix is in trunk since 2026-11-05; drop the file when the release carries it.
 - GCC 16.2.0 carries `0013-freebsd-libgcc-cpuinfo-hwcap.diff`: the CPU feature detection of libgcc for aarch64 calls `getauxval` under the guard of `<sys/auxv.h>`, which FreeBSD has without the function. The guard of `<asm/hwcap.h>`, which GCC 15 has and which the FreeBSD port restores for GCC 16 ([PR 294062](https://bugs.freebsd.org/bugzilla/show_bug.cgi?id=294062)), compiles the detection out there.
-- GCC 16.2.0 carries `PR127153-loongarch-both-nonzero-miscompile.diff`, a wrong-code fix from the GCC 16 branch that crosstool-NG and nixpkgs ship. GCC 14 to 16 carry the libstdc++ fixes that Debian, Fedora and OpenEmbedded ship for the same versions.
+- GCC 15.1 to 15.3 and 16.2.0 carry `build-Parenthesize-libiberty-redeclarations.diff`, the hunk of upstream commit 871ec62eab32 for `ffs`, `mkstemps` and `memrchr` (PR bootstrap/127914), for FreeBSD 15.2 and later. The `<string.h>` of FreeBSD 15.2 defines the functions that keep the qualifiers of their pointer argument as macros over `_Generic`, `memrchr` among them, and libiberty.h redeclares `memrchr` on every system that is neither glibc nor Linux; libstdc++ includes `<stdio.h>` before it in `cp-demangle.c`. GCC 14 and older have no such redeclaration. The other hunks of the commit touch redeclarations that `HAVE_DECL_*` guards. The file has no target suffix, although only FreeBSD needs the change: `lto-plugin.c` is a source of the host side and includes the system headers before libiberty.h, so a Canadian build with a FreeBSD 15.2 host needs it whatever the target is, and patches are chosen by the target (section 3.10). Drop the files when a release carries the commit.
+- GCC 16.2.0 carries `PR127153-loongarch-both-nonzero-miscompile.diff`, a wrong-code fix from the GCC 16 branch that crosstool-NG and nixpkgs ship.
+- GCC 15.1 to 15.3 carry `PR126426-ext-dce-vector-mode-uses.diff` and `PR127367-ext-dce-multi-reg-hard-regs.diff`, two wrong-code fixes of the ext-dce pass that are on their release branches and that OpenWrt ships for GCC 15. The file for 15.1.0 has its include hunk made for a tree without `#include "target.h"`. GCC 14 has no ext-dce pass. A release that contains the commits (15.4) does not get the files. 16.2.0 has the commits in its tracker (section 3.3), together with the arm NEON misalignment fix of PR 124342 that OpenEmbedded ships for 16.2.0.
+- GCC 7.5.0 to 16.2.0 carry `CVE-2026-95619.diff` (aligned new does not detect a size overflow, CVSS 7.7) and GCC 6.5.0 to 16.2.0 `CVE-2026-102010.diff` (use-after-free in a pbds binary heap, 7.0). For 13.2.0 and older they are backports of the upstream commits: the aligned new fix is adapted to the `new_opa.cc` of 7.5 to 13.2, which has no memalign path and, in 7 and 8, rounds with a remainder; 12.5.0 and 13.5.0 have the `new_opa.cc` of GCC 14 and take the fix of the gcc-14 branch unchanged. Only the mingw targets reach the overflow, through `_aligned_malloc` under Wine. The wrap test of the fix fails on 10.3.0 and 10.5.0 with the optimizing options, one count per size, although the library is right: their `-fallocation-dce`, on from `-O1` on, removes the call of the throwing form whose result is unused and runs the rest of the `try` block. Check them with `-O0` or `-fno-allocation-dce`.
+- GCC 14 to 16 carry the further libstdc++ fixes that Debian, Fedora and OpenEmbedded ship for the same versions. Debian also has PR 118099, PR 127666, CVE-2026-114690, CVE-2026-114691 and CVE-2026-115455 for gcc 11 to 13; they score below 7.0 and are left out there.
 
 ### 6.4 glibc
 
@@ -657,9 +696,11 @@ A new GCC version gets the patch directory of the nearest version. What differs 
 
 A new version: section 3.6. Keep `i386-fix-rtld_hidden_def-without-HAVE_GCC_IFUNC.diff` on every version from 2.38 on.
 
+glibc 2.17 and 2.27 to 2.40 carry `z-CVE-2026-136270-intl-output-charset-at-secure.patch` and `z-CVE-2026-146838-localedata-cp1255-mb-cur-max.patch`, backports of two fixes that the release branches of 2.27 to 2.40 have not taken, in a tree that has no release branch for 2.17. Those branches still get the occasional fix, so compare their heads before each audit. The four maintained branches, 2.41 to 2.44, took the official fixes while the audit of 2026-12 was under way, right after it had written backports for them; their trackers carry the fixes, so the files of those directories were deleted. A release branch that gets one of them makes its tracker fail with `Reversed (or previously applied)`; delete the file of that version then.
+
 ### 6.5 binutils
 
-Move to a new release when there is one. The old versions keep the fixes that Debian and crosstool-NG still carry for them. `1004-ld-pdb-read-inline-lines-signature-mingw.diff` of 2.44 to 2.47 repaired a link that aborted with `-gcodeview`. `patches/binutils-2.47/git-updates.patch` carries the fixes of the release branch; the tools report `2.47.0.<date>`.
+Move to a new release when there is one, and complete a series when its last release is missing: 2.46.1 is the last release of the 2.46 series and carries the directory of 2.46.0 unchanged. The old versions keep the fixes that Debian and crosstool-NG still carry for them. `1004-ld-pdb-read-inline-lines-signature-mingw.diff` of 2.44 to 2.47 repaired a link that aborted with `-gcodeview`. `patches/binutils-2.47/git-updates.patch` carries the fixes of the release branch; the tools report `2.47.0.<date>`.
 
 ### 6.6 gmp, mpfr, mpc, isl
 
@@ -677,7 +718,7 @@ A bump touches the hash files of all twelve sets, `NETBSD_VER` in the Makefile, 
 
 ### 6.9 FreeBSD
 
-`freebsd-<version>-<arch>.tar.xz` for amd64, aarch64, powerpc, powerpc64, powerpc64le and riscv64. Pruned releases are still on `archive.freebsd.org`, and the download rule tries it second. Target names keep their old numbers when they move: `freebsd13` and `freebsd14` both build 14.5, `freebsd15` builds 15.1.
+`freebsd-<version>-<arch>.tar.xz` for amd64, aarch64, powerpc, powerpc64, powerpc64le and riscv64. Pruned releases are still on `archive.freebsd.org`, and the download rule tries it second. Target names keep their old numbers when they move: `freebsd13` and `freebsd14` both build 14.5, `freebsd15` builds 15.2. The hash files of a release stay when its targets move on. The `MANIFEST` of the release directory carries the SHA256 of every set. From 15.2 on, the headers define the functions that keep the qualifiers of their pointer argument as macros over `_Generic` (`memchr`, `memcpy`, `memrchr`, `strchr` and the others), in C only; a program or a library that declares one of them itself needs the name in parentheses, as GCC does (section 6.3).
 
 ### 6.10 Linux
 
@@ -760,11 +801,16 @@ What matters when something goes wrong:
 - A file without a trailing newline glues itself to the next file, and a hunk header that announces more lines than the hunk has makes `patch` swallow the first lines of the next file.
 - A dry run of the whole directory reports `No file to patch` for a file that an earlier patch of the same stream created. Apply for real.
 - Renames need GNU patch 2.7 or later; Apple's `/usr/bin/patch` changes the old path and exits with 0.
+- Keep the `---` and `+++` lines after a `diff --git` line. GNU patch finds the file without them; Apple's `patch` asks for the file name and skips the hunk.
 - glibc 2.39 and later ship the directory `advisories/`, and their tracker adds a file named `ADVISORIES` next to it. On a case-insensitive filesystem the two collide and `patch` refuses.
 
 ### 7.4 GCC and its in-tree libraries
 
 `litecross/Makefile.gcc` builds GCC and binutils in one configured tree and links the sources of gmp, mpfr, mpc and isl into it. Every GCC version is compiled against them, so a bump of one changes all toolchains. An in-tree isl turns graphite on; the isl API matters for every GCC from 6 on.
+
+The host side of GCC (the driver, the compiler proper, `lto-plugin`, libiberty and the libraries linked into them) is compiled against the headers of the host; the target libraries (libgcc, libstdc++, libatomic and the rest) against those of the target. The host is the machine in a cross build, the target in a native build and the argument of `-H` in a Canadian build. In a Canadian build the target libraries are compiled by the cross toolchain of the machine, so the new compiler does not run during its own build.
+
+`ar` needs the LTO plugin to read an LTO object. The configure of GCC 14 and later gives the plugin to `ar` and `ranlib` when they know `--plugin`; for GCC 13 and older `litecross/Makefile.gcc` does the same in a native and a Canadian build, where the compiler of the host exists before the build (`HOST_AR_PLUGIN`).
 
 The libc is built with the stage-one compiler, before libgcc, libatomic and libstdc++ exist. A flag that the libc build needs belongs in the compiler command of the libc configure, not in an exported `CFLAGS`: exported flags reach the prerequisites and break host tools such as zstd.
 
@@ -776,7 +822,7 @@ glibc, musl and mingw-w64 are built from source. The BSD targets use the system 
 
 ### 7.6 CI
 
-`single-target.yml` builds, tests and releases one target; the clang chain uses it for every run. The `build-on-*.yml` workflows split the GCC target list through `get-targets.yml` into chunks that `multi-target.yml` builds; `native*.yml` and `canadian-cross*.yml` run after them. The full matrix of about 620 target IDs is built only there.
+`single-target.yml` builds, tests and releases one target; the clang chain uses it for every run. The `build-on-*.yml` workflows split the GCC target list through `get-targets.yml` into chunks that `multi-target.yml` builds; `native*.yml` and `canadian-cross*.yml` run after them. The full matrix of about 620 target IDs is built only there. The two latter download the cross toolchains that the run has just released (`<target>-cross.tgz`, `<host>-cross.tgz`), put them first in `PATH` and build the default GCC version of the tree with `-K`.
 
 Linux jobs run `build.sh -LDPl -a -S ... -R ... -o ... -T <id>` inside an Alpine container; macOS jobs add `-c gcc-16 -x g++-16`. `-L`, `-D` and `-P` only shape the log, and `-a` creates the release archive.
 
@@ -842,13 +888,29 @@ Each entry is a symptom, its cause, and what to do.
 
 **`C preprocessor ... fails sanity check` while configuring glibc 2.17, with `fatal error: limits.h: No such file or directory` below.** The compiler has the `limits.h` of GCC that continues into the one of the system while the libc headers do not exist yet. The copy that continues belongs after the libc headers (`obj_gcc/gcc/.lc_headers`, section 7.4), not from `all-gcc` on.
 
-**`no matching function for call to 'S2C(const char8_t [2])'` while building GCC 12 to 15.2.** The host compiler defaults to C++20 or newer. `libcody-Make-it-buildable-by-C++11-to-C++26.diff` belongs in the patch directory (section 6.3).
+**`no matching function for call to 'S2C(const char8_t [2])'` while building GCC 11.2 to 15.2.** The host compiler defaults to C++20 or newer. `libcody-Make-it-buildable-by-C++11-to-C++26.diff` belongs in the patch directory (section 6.3).
 
-**`macro 'toupper' passed 2 arguments, but takes just 1` in `bits/locale_facets.h` while building GCC 12.2 to 14.3.** The libstdc++ of the host compiler reaches `<locale_facets.h>` through `<memory>`, as libstdc++ 16 does. The two `build-…safe-ctype…diff` files belong in the patch directory (section 6.3).
+**`Undefined symbols for architecture arm64: "_host_hooks"` while linking `xgcc` or `lto1`.** The version's patch directory has no aarch64 Darwin host. Up to GCC 11.5 it comes from a patch file (section 6.3); GCC 12 has it.
+
+**`macro 'toupper' passed 2 arguments, but takes just 1` in `bits/locale_facets.h` while building GCC 11.2 to 14.3.** The libstdc++ of the host compiler reaches `<locale_facets.h>` through `<memory>`, as libstdc++ 16 does. The `build-…safe-ctype…diff` files of the version belong in the patch directory (section 6.3).
 
 **`decimal floating-point not supported for this target` in `libgcc/config/s390/_dpd_hf_to_*.c` while building GCC 16 for s390x.** The build passes `--disable-decimal-float`. `PR128472-s390-libgcc-disable-decimal-float.diff` belongs in the patch directory (section 6.3).
 
 **`implicit declaration of function 'getauxval'` in `libgcc/config/aarch64/cpuinfo.c` for an aarch64 FreeBSD target with GCC 16.** FreeBSD has `<sys/auxv.h>` without `getauxval`. `0013-freebsd-libgcc-cpuinfo-hwcap.diff` belongs in the patch directory (section 6.3).
+
+**`expected identifier or '(' before '_Generic'` at the declaration of `memrchr` in `include/libiberty.h`, while building libstdc++ for a FreeBSD 15.2 target, or `lto-plugin.c` for a FreeBSD 15.2 host.** The `<string.h>` of FreeBSD 15.2 defines `memrchr` as a macro, and libiberty.h redeclares the function. `build-Parenthesize-libiberty-redeclarations.diff` belongs in the patch directory of GCC 15 and 16, without a target suffix (section 6.3).
+
+**`Link Time Optimisation is not supported` from the configure of MPFR, in a native or a Canadian build of GCC 13 and older.** The `ar` of the host could not read an LTO object, and the configure of MPFR found no command named `gcc-ar` either. `litecross/Makefile.gcc` gives `ar` and `ranlib` the plugin of the host compiler in these builds (section 7.4); check that `<host>-gcc -print-prog-name=liblto_plugin.so` names a file and that `<host>-ar --help` lists `--plugin`.
+
+**`No rule to make target '../libiberty/pic/libiberty.a'` in all-gcc, with a mingw host and another target.** Under `--enable-host-shared` the compiler links the PIC build of libiberty. GCC 14 and later make libiberty build it for every host; GCC 11 to 13 leave it out for a mingw host, while `gcc/Makefile.in` of GCC 11 to 15 asks for it by the target. The releases from 16.1.0 test the host (upstream commit 823c96905429). The tree has no patch for it: the Canadian build with a mingw host is verified with the default version.
+
+**`'bit_AMX_TRANSPOSE' undeclared` in `gcc/common/config/i386/cpuinfo.h` (GCC 15.3.0), or `'bit_AVX512PF' undeclared` with `bit_AVX512ER`, `bit_PREFETCHWT1`, `bit_AVX5124VNNIW` and `bit_AVX5124FMAPS` (GCC 14 and older), in a native or a Canadian build.** The target libraries are compiled by a cross toolchain of another GCC version than the one being built, and its `cpuid.h` no longer names these bits. `build.sh` prints the two versions before the build. Build the cross toolchain of the GCC version being built first and give the build the `CROSS_DIST_NAME_SUFFIX` of it (section 3.10). The compiler of a newer release is no way around it: GCC 16.2.0 stops with an internal compiler error in `libsupc++/eh_call.cc` of GCC 11.2.0.
+
+**`'fenv_t' has not been declared in '::'` in `libstdc++-v3/include/fenv.h`, in a native or a Canadian build.** The top-level configure gives `-nostdinc++` to the in-tree `xg++` only. Compiled by an installed compiler, the wrapper does `#include_next` into the `fenv.h` wrapper of the installed libstdc++ of the same version, whose include guard skips it together with the C header. `0000-nostdinc.diff` belongs in the patch directory of the GCC version (section 6.3).
+
+**`gcc/system.h:776: error: expected identifier before string constant` in prefix.c, in a build with a mingw host of GCC 11 or 12.** `system.h` defines `abort()` as a macro before prefix.c and diagnostic-color.c include `<windows.h>`, and a method named `abort()` of the COM interfaces in `mshtml.h` is rewritten by it. GCC 13 defines `WIN32_LEAN_AND_MEAN` before the two includes (upstream commit 902c75593032). GCC 11.4.0 and 11.5.0 carry `0007-abort.diff`, which comments the macro out.
+
+**`Cannot compile std module`, with `'powl' has not been declared in 'std'` and the like in `std.cc`, while building libstdc++ of GCC 16 for a FreeBSD target.** The C library bindings of the C++23 named modules list the `long double` functions of `<math.h>` in namespace `std`, where libstdc++ does not declare them for a FreeBSD target. libstdc++ builds the rest and is installed without `std` and `std.compat`, and the build reports success. The 15.1 and the 15.2 sources behave alike.
 
 **`Pthreads are required to build libatomic` while configuring libatomic, or `undefined reference to '__stack_chk_fail_local'`, on an i386 musl target.** The compiler has the stack protector on by default while musl has `__stack_chk_fail_local` in `libc.a` only. `SSP_CONFIG = --disable-default-ssp` belongs in the musl block of `litecross/Makefile.gcc` for these targets (section 6.7); `-fstack-protector-strong` on the command line links `libssp_nonshared`.
 
@@ -857,6 +919,10 @@ Each entry is a symptom, its cause, and what to do.
 **A program built without `-pthread` on a glibc before 2.34.** `std::thread` fails at link time on `pthread_create`, as libstdc++ intends since GCC 13. `std::call_once` throws `std::system_error` with `Unknown error -1` at its first call ([PR 55394](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=55394)), while `std::mutex` and `std::condition_variable` in a program without threads work as no-ops. `-pthread` is the fix.
 
 **`long double` prints wrong on a mingw target.** The printf family of the UCRT prints it as `double`. Pass `-D__USE_MINGW_ANSI_STDIO=1` (section 6.11).
+
+**`cannot convert 'const char*' to 'const wchar_t*'` in `src/filesystem/dir-common.h`, or `no match for 'operator!='` in `bits/fs_path.h`, while building libstdc++ of GCC 8.5.0 for a mingw target.** The Filesystem TS sources of that release pass narrow names to the wide directory functions of Windows. No patch of the tree touches these files, and the release fails the same way without them; GCC 9 rewrote the sources. Verify a change to the libstdc++ of GCC 8 on a musl target, or with GCC 9.2.0 or later on mingw.
+
+**`'…' was not declared in this scope` while building GCC from a tracker of selected commits.** A selected commit needs one that the selection left out, and every section applied cleanly. The GCC tracker carries the whole delta of the tracked directories for that reason (section 3.3).
 
 **A `git` command on a partial clone takes forever.** Each missing object is fetched. Set `GIT_NO_LAZY_FETCH=1` for existence checks. A shallow clone makes `git log --since` and `merge-base --is-ancestor` say "not on branch" for commits that are on the branch; deepen before asking.
 
