@@ -1,8 +1,14 @@
 name: Native Multi Target
+run-name: ${{ inputs.name }}
 
 on:
   workflow_dispatch:
     inputs:
+      name:
+        description: "Run name, e.g. chunk 3/20"
+        required: false
+        type: string
+        default: ""
       tag:
         description: "Release tag to download cross compilers from"
         required: false
@@ -20,6 +26,11 @@ on:
           - linux-x86_64
   workflow_call:
     inputs:
+      name:
+        description: "Run name, e.g. chunk 3/20"
+        required: false
+        type: string
+        default: ""
       tag:
         description: "Release tag to download cross compilers from"
         required: false
@@ -32,6 +43,13 @@ on:
         description: "Build platform"
         required: true
         type: string
+
+# One run at a time per build platform and ref; the other chunks of a release
+# wait here. queue: max keeps up to 100 waiting runs instead of replacing the
+# pending one, and a release starts 20 chunks.
+concurrency:
+  group: native-multi-${{ inputs.build-platform }}-${{ github.ref_name }}
+  queue: max
 
 # explicit grant: org default token is read-only and called workflows cannot elevate
 permissions:

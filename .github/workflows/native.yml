@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to download cross compilers from (optional for branch trigger)"
+        description: "Release tag to download cross compilers from (required on a branch, taken from the ref on a tag)"
         required: false
         type: string
       platform:
@@ -15,93 +15,64 @@ on:
           - linux-aarch64
           - linux-x86_64
         default: linux-aarch64
+      chunks:
+        description: "Number of runs of native-multi.yml to split the target list into"
+        required: false
+        type: string
+        default: "20"
+      targets:
+        description: 'Targets to build (JSON array or space-separated names, empty for all)'
+        required: false
+        type: string
+        default: ""
 
-# explicit grant: org default token is read-only and called workflows cannot elevate
+# starting the chunks needs actions: write; they release by themselves
 permissions:
-  contents: write
+  contents: read
+  actions: write
 
 jobs:
-  # Get all targets using shared workflow
-  get-targets:
-    uses: ./.github/workflows/get-targets.yml
+  chunks:
+    name: Split the target list
+    runs-on: ubuntu-24.04
+    outputs:
+      chunks: ${{ steps.chunks.outputs.chunks }}
+    steps:
+      - uses: actions/checkout@v4
 
-  # Build jobs - split into 8 chunks to avoid GitHub's 256 job limit
-  build_1:
-    needs: get-targets
-    if: needs.get-targets.outputs.TARGETS_1 != '[]'
-    uses: ./.github/workflows/native-multi.yml
-    with:
-      tag: ${{ inputs.tag }}
-      targets: ${{ needs.get-targets.outputs.TARGETS_1 }}
-      build-platform: ${{ inputs.platform }}
-    secrets: inherit
+      - id: chunks
+        uses: ./.github/actions/list-chunks
+        with:
+          count: ${{ inputs.chunks || '20' }}
+          targets: ${{ inputs.targets || '' }}
 
-  build_2:
-    needs: get-targets
-    if: needs.get-targets.outputs.TARGETS_2 != '[]'
-    uses: ./.github/workflows/native-multi.yml
-    with:
-      tag: ${{ inputs.tag }}
-      targets: ${{ needs.get-targets.outputs.TARGETS_2 }}
-      build-platform: ${{ inputs.platform }}
-    secrets: inherit
+  # one run of native-multi.yml per chunk, at most 20; the chunks queue in
+  # its concurrency group, so this run does not hold the jobs of the release
+  dispatch:
+    name: Start the chunks
+    needs: chunks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
 
-  build_3:
-    needs: get-targets
-    if: needs.get-targets.outputs.TARGETS_3 != '[]'
-    uses: ./.github/workflows/native-multi.yml
-    with:
-      tag: ${{ inputs.tag }}
-      targets: ${{ needs.get-targets.outputs.TARGETS_3 }}
-      build-platform: ${{ inputs.platform }}
-    secrets: inherit
+      - name: Resolve tag
+        id: tag
+        uses: ./.github/actions/resolve-tag
+        with:
+          tag: ${{ inputs.tag }}
 
-  build_4:
-    needs: get-targets
-    if: needs.get-targets.outputs.TARGETS_4 != '[]'
-    uses: ./.github/workflows/native-multi.yml
-    with:
-      tag: ${{ inputs.tag }}
-      targets: ${{ needs.get-targets.outputs.TARGETS_4 }}
-      build-platform: ${{ inputs.platform }}
-    secrets: inherit
-
-  build_5:
-    needs: get-targets
-    if: needs.get-targets.outputs.TARGETS_5 != '[]'
-    uses: ./.github/workflows/native-multi.yml
-    with:
-      tag: ${{ inputs.tag }}
-      targets: ${{ needs.get-targets.outputs.TARGETS_5 }}
-      build-platform: ${{ inputs.platform }}
-    secrets: inherit
-
-  build_6:
-    needs: get-targets
-    if: needs.get-targets.outputs.TARGETS_6 != '[]'
-    uses: ./.github/workflows/native-multi.yml
-    with:
-      tag: ${{ inputs.tag }}
-      targets: ${{ needs.get-targets.outputs.TARGETS_6 }}
-      build-platform: ${{ inputs.platform }}
-    secrets: inherit
-
-  build_7:
-    needs: get-targets
-    if: needs.get-targets.outputs.TARGETS_7 != '[]'
-    uses: ./.github/workflows/native-multi.yml
-    with:
-      tag: ${{ inputs.tag }}
-      targets: ${{ needs.get-targets.outputs.TARGETS_7 }}
-      build-platform: ${{ inputs.platform }}
-    secrets: inherit
-
-  build_8:
-    needs: get-targets
-    if: needs.get-targets.outputs.TARGETS_8 != '[]'
-    uses: ./.github/workflows/native-multi.yml
-    with:
-      tag: ${{ inputs.tag }}
-      targets: ${{ needs.get-targets.outputs.TARGETS_8 }}
-      build-platform: ${{ inputs.platform }}
-    secrets: inherit
+      - name: Start one run of native-multi.yml per chunk
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHUNKS: ${{ needs.chunks.outputs.chunks }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          ./scripts/ci-dispatch.sh dispatch \
+            --repo "${{ github.repository }}" \
+            --ref "${{ github.ref }}" \
+            --workflow native-multi.yml \
+            --title "native $PLATFORM chunk" \
+            --chunks "$CHUNKS" \
+            --input "tag=$TAG" \
+            --input "build-platform=$PLATFORM"
