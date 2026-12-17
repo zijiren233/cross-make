@@ -1,4 +1,4 @@
-# Fixes of the GCC 16 branch that the 16.2.0 release lacks, as of branch head 17df18211 (2026-12-06).
+# Fixes of the GCC 16 branch that the 16.2.0 release lacks, as of branch head 5249eb2fc (2026-09-29).
 # One section per commit, in the order of the branch: the message of the commit and
 # its code part in the C and C++ front ends, the middle end, aarch64, arm, x86, riscv
 # and LoongArch, libstdc++ and libgcc.  docs/dependency-maintenance.md, section 3.3,
@@ -313,6 +313,20 @@
 # 307 b8cf9a55cfb0f2daef39eaeb00c3c9c6e55604af simplify-rtx: Fix truncation of AND of LSHIFTRT for wide modes [PR128885]
 # 308 d86e448544d935405aba21bada280d8198d63dc0 strlen: Do not narrow string length bound to a member of a whole-struct pointer [PR128919]
 # 309 115bc6b7182b35170ebd4da7c395e89d4850692f aarch64: Fix SVE constant predicate TRN1 synthesis [PR128913]
+# 310 78530c060b2385284733b370b2604d6af4d020b7 x86: Fix separate shrink wrap missing stack clash probe with red zone [PR129156]
+# 311 89a0801caf962425bd533438d4efd55b2fac5a0c aarch64: Fix ICE in aarch64_function_arg_alignment with may_alias [PR124146]
+# 312 c555131d5022033e45cc0b7c35bf86c0ceafdfa0 ifcvt: Do not clobber a live condition-code register [PR126501, PR126747]
+# 313 dd56d3f49ab8998877f085ec86136ad5f11d598d niter: Check that bit count loops test the recurrence PHI [PR128605]
+# 314 6b405f99da10dab992c1c8d3e5cf131575d7fd2d gimple-fold: Test the outer comparison in same_bool_comparison_p [PR129537]
+# 315 3a1b4aa5dab111bc5befb31649f98d661fcda0af i386: Pass V1TImode aggregates in a full SSE register [PR128625]
+# 316 5f41c4059e24adf272aa9b740ae9ada6daeb17c0 lra: Do not share hard reg with input used in output address [PR129422]
+# 317 534ab5573a194ad96c0b5bfd6ba4c1f9adf07aec Fix incorrect memcmp folding with reverse SSO
+# 318 d788ba2d1982ad255a9f4b55b578592e8a2f3bef Fix incorrect memcpy & memset optimization with reverse SSO
+# 319 5a53f527ed223d97583521da893d1424720762ad match.pd: Check operand types of signed SAT_ADD [PR127916]
+# 320 13a7b5e671203cb7743c49e6b2fd6265b8464732 fix: vect: Fix LOOP_VINFO_NON_LINEAR_IV calculation.
+# 321 4dd2c3324776c44a7de259bd70386147f1ac7d11 vect: Use the operand's signedness when narrowing FLOAT_EXPR [PR129557]
+# 322 7ab93dcdbc5b0f2020aeccc995baeff9802507e6 explow: Restore stack_pointer_delta for allocate_stack [PR114432]
+# 323 5249eb2fc360d4715ceb3daeb25284bab4acf0c9 profile: recover the counts of computed goto edges [PR129570]
 From 925574f378c7fb3403b7027f6ac7c783964d5ee4 Mon Sep 17 00:00:00 2001
 From: Jakub Jelinek <jakub@redhat.com>
 Date: Tue, 4 Aug 2026 10:34:01 +0200
@@ -30568,4 +30582,1375 @@ index 249000864..7eeaf9e1f 100644
    for (unsigned int i = 0; i < nelts; ++i)
      if (i & (elt_size - 1))
        {
+
+From 78530c060b2385284733b370b2604d6af4d020b7 Mon Sep 17 00:00:00 2001
+From: Lili Cui <lili.cui@intel.com>
+Date: Fri, 4 Dec 2026 13:32:25 +0800
+Subject: [PATCH] x86: Fix separate shrink wrap missing stack clash probe with
+ red zone [PR129156]
+
+When a function uses both the red zone and separate shrink wrapping,
+ix86_expand_prologue allocates the whole frame in the red-zone register
+save path.  The allocation therefore does not go through the common
+allocation path and misses the ix86_adjust_stack_and_probe check, so no
+probe is emitted.  Remove that allocation and restore the setting of
+red_zone_used.
+
+This makes two changes, shown here for the new test with
+-fstack-clash-protection:
+
+  1. The registers saved in the main prologue are now stored in the red
+     zone with a mov before the stack adjustment, like other functions
+     on this path.
+  2. The frame is allocated by the common code, so the stack clash probe
+     (orb) is now emitted.
+
+    Before:
+        subq    $4104, %rsp
+        movq    %r12, 4088(%rsp)
+
+    After:
+        movq    %r12, -16(%rsp)      <-- 1. red-zone mov before the sub
+        subq    $4096, %rsp
+        orb     $0, (%rsp)           <-- 2. stack clash probe
+        subq    $8, %rsp
+
+gcc/ChangeLog:
+
+	PR target/129156
+	* config/i386/i386.cc (ix86_expand_prologue): Remove the frame
+	allocation for separate shrink wrapping from the red-zone
+	register save path.  Set red_zone_used there.
+
+gcc/testsuite/ChangeLog:
+
+	PR target/129156
+	* gcc.target/i386/pr129156.c: New test.
+
+(cherry picked from commit 804c0a04557c75997cbb131d43f075dc78a01efa)
+---
+ gcc/config/i386/i386.cc | 13 +------------
+ 1 file changed, 1 insertion(+), 12 deletions(-)
+
+diff --git a/gcc/config/i386/i386.cc b/gcc/config/i386/i386.cc
+index ce9ed0fd1..545cbb337 100644
+--- a/gcc/config/i386/i386.cc
++++ b/gcc/config/i386/i386.cc
+@@ -9525,19 +9525,8 @@ ix86_expand_prologue (void)
+ 		&& (! TARGET_STACK_PROBE
+ 		    || frame.stack_pointer_offset < CHECK_STACK_LIMIT))
+ 	{
+-	  HOST_WIDE_INT allocate_offset;
+-	  if (crtl->shrink_wrapped_separate)
+-	    {
+-	      allocate_offset = m->fs.sp_offset - frame.stack_pointer_offset;
+-
+-	      /* Adjust the total offset at the beginning of the function.  */
+-	      pro_epilogue_adjust_stack (stack_pointer_rtx, stack_pointer_rtx,
+-					 GEN_INT (allocate_offset), -1,
+-					 m->fs.cfa_reg == stack_pointer_rtx);
+-	      m->fs.sp_offset = cfun->machine->frame.stack_pointer_offset;
+-	    }
+-
+ 	  ix86_emit_save_regs_using_mov (frame.reg_save_offset);
++	  cfun->machine->red_zone_used = true;
+ 	  int_registers_saved = true;
+ 	}
+     }
+
+From 89a0801caf962425bd533438d4efd55b2fac5a0c Mon Sep 17 00:00:00 2001
+From: Kyrylo Tkachov <ktkachov@nvidia.com>
+Date: Wed, 17 Jun 2026 02:03:41 -0700
+Subject: [PATCH] aarch64: Fix ICE in aarch64_function_arg_alignment with
+ may_alias [PR124146]
+
+aarch64_function_arg_alignment returns the ABI alignment of an argument.
+For scalars and vectors this is the natural alignment of the type,
+ignoring any user-specified alignment.  The code obtains the natural
+alignment from the TYPE_MAIN_VARIANT, relying on the main variant having
+no user alignment.  PR108910 showed that this does not hold for pointers,
+and that case is handled explicitly.
+
+PR124146 is another counterexample.  An attribute that affects type
+identity, such as may_alias, makes a type its own TYPE_MAIN_VARIANT, so
+the main variant retains the user alignment requested by the aligned
+attribute.  TYPE_MAIN_VARIANT therefore does not strip the alignment and
+the gcc_assert (!TYPE_USER_ALIGN (type)) fires.
+
+In the testcase the may_alias+aligned type reaches the argument-passing
+code because foo is inlined into bar and forwprop propagates the value
+of that type directly into the recursive call to bar.
+
+Fix it by ignoring user alignment explicitly: when the type still has
+user alignment, use the natural alignment of its mode, exactly as the
+!type path at the top of the function already does.  Behaviour is
+unchanged for the existing (non-user-aligned) cases, since the natural
+alignment of a scalar or vector equals its mode alignment.  This also
+gives the natural alignment when a may_alias typedef lowers the
+alignment of a 16-byte type, matching the AAPCS64 (and Clang).
+
+The same applies to _BitInt, which is covered by pr124146-4.c: user
+alignment is ignored so a _BitInt up to 64 bits uses a single register,
+one between 65 and 128 bits uses a 16-byte two-register container, and
+one wider than 128 bits is passed by reference.
+
+Bootstrapped and tested on aarch64-none-linux-gnu.
+
+gcc/
+	PR target/124146
+	* config/aarch64/aarch64.cc (aarch64_function_arg_alignment):
+	Ignore user alignment left on a type's main variant; use the
+	mode's natural alignment instead.
+
+gcc/testsuite/
+	PR target/124146
+	* gcc.target/aarch64/pr124146.c: New test.
+	* gcc.target/aarch64/pr124146-2.c: New test.
+	* gcc.target/aarch64/pr124146-3.c: New test.
+	* gcc.target/aarch64/pr124146-4.c: New test.
+
+Signed-off-by: Kyrylo Tkachov <ktkachov@nvidia.com>
+(cherry picked from commit b14ad46e6689cba2dd316bf677ad4f36278f9d3d)
+---
+ gcc/config/aarch64/aarch64.cc | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/gcc/config/aarch64/aarch64.cc b/gcc/config/aarch64/aarch64.cc
+index 7eeaf9e1f..36b651ff8 100644
+--- a/gcc/config/aarch64/aarch64.cc
++++ b/gcc/config/aarch64/aarch64.cc
+@@ -7498,7 +7498,15 @@ aarch64_function_arg_alignment (machine_mode mode, const_tree type,
+ 	  *abi_break_gcc_14 = TYPE_ALIGN (type);
+ 	  type = TYPE_MAIN_VARIANT (TREE_TYPE (type));
+ 	}
+-      gcc_assert (!TYPE_USER_ALIGN (type));
++      /* Ignore any user-specified alignment: the AAPCS64 uses the
++	 type's natural alignment for scalars and vectors.  We normally
++	 strip user alignment by taking the TYPE_MAIN_VARIANT above, but
++	 an attribute that affects type identity (such as may_alias) can
++	 make a type its own main variant while still recording the user
++	 alignment, so handle that case explicitly here (PR124146).  For
++	 a scalar or vector the natural alignment is that of its mode.  */
++      if (TYPE_USER_ALIGN (type))
++	return GET_MODE_ALIGNMENT (mode);
+       return TYPE_ALIGN (type);
+     }
+ 
+
+From c555131d5022033e45cc0b7c35bf86c0ceafdfa0 Mon Sep 17 00:00:00 2001
+From: Kyrylo Tkachov <ktkachov@nvidia.com>
+Date: Thu, 30 Jul 2026 12:20:54 +0200
+Subject: [PATCH] ifcvt: Do not clobber a live condition-code register
+ [PR126501, PR126747]
+
+If-conversion emits its replacement sequence at the end of the test block.
+Expanding a conditional move there can require a fresh comparison, which
+writes a condition-code register.  end_ifcvt_sequence already rejects a
+sequence that would destroy the condition code tested by the branch, but
+cc_in_cond only reports that register when the branch reads it directly.
+A branch such as AArch64 CBZ tests a general register, so the guard was
+inert and an unrelated live condition code could be destroyed.
+
+For the testcase at -O2 on aarch64, late-combine sinks a cset into the
+join block, which leaves the flags live across the branch:
+
+  bb2:  cmp   w3, 1        // sets cc
+        cset  w4, ls
+        cbz   w1, .L2      // does not touch cc
+  bb5:  cinc  w2, w2, ls   // reads cc
+
+ce2 then if-converted bb3 and bb4 and inserted "cmp w1, 0" ahead of the
+branch, so cinc read the wrong flags:
+
+        cmp   w3, 1
+        cset  w4, ls
+        cmp   w1, 0        // clobbers the live flags
+        csel  w2, w2, w3, eq
+        cinc  w2, w2, ls   // reads cmp w1, 0
+
+rtl.h documents that ports in the "lowered" form, which includes aarch64
+before register allocation, may keep the flags live between instructions,
+so if-conversion has to respect that.  Reject a generated sequence that
+writes a condition-code register while it is live on exit from the test
+block.  Recognise condition-code registers from the mode of each store
+destination and from the target's fixed flags and condition-code register
+hooks.  The destination mode preserves condition-code semantics that
+reg_raw_mode can lose when a hard register also holds integers.  The hooks
+cover condition state that is itself represented in an integer mode.  DF
+liveness is already up to date here and the same paths query it for pseudos.
+
+noce_convert_multiple_sets validates its sequence itself rather than
+through end_ifcvt_sequence, and reaches noce_emit_cmove in the same way,
+so it gets the same check.
+
+PR126747 is the same defect reached from a different direction.  At -Os the
+multiplication overflow idiom becomes one .MUL_OVERFLOW, so both arms read a
+single cset, and late-combine folds it into the second one:
+
+  bb2:  cmp   xzr, x0, lsr 32   // sets cc
+        cset  w3, ne
+        cbz   w0, .L4           // does not touch cc
+  bb5:  cinc  w0, w0, ne        // reads cc
+
+ce2 if-converted bb3 the same way and "cmp w0, 0" landed ahead of the cinc, so
+foo (1, 1) returned 1 instead of 0.
+
+Bootstrapped and tested on aarch64-none-linux-gnu.
+
+gcc/ChangeLog:
+
+	PR rtl-optimization/126501
+	PR rtl-optimization/126747
+	* ifcvt.cc (noce_cc_reg_set): New struct.
+	(noce_record_cc_reg_set): New function.
+	(noce_clobbers_live_cc_p): New function.
+	(end_ifcvt_sequence): Use it to reject sequences that clobber a
+	condition-code register that is live out of the test block.
+	(noce_convert_multiple_sets): Likewise.
+
+gcc/testsuite/ChangeLog:
+
+	PR rtl-optimization/126501
+	PR rtl-optimization/126747
+	* gcc.c-torture/execute/pr126501.c: New test.
+	* gcc.c-torture/execute/pr126747.c: New test.
+
+Signed-off-by: Kyrylo Tkachov <ktkachov@nvidia.com>
+(cherry picked from commit eef42c68c7f66835747f82e4532a26d7a0f6bb98)
+---
+ gcc/ifcvt.cc | 63 ++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 63 insertions(+)
+
+diff --git a/gcc/ifcvt.cc b/gcc/ifcvt.cc
+index 77b24e450..658168ab2 100644
+--- a/gcc/ifcvt.cc
++++ b/gcc/ifcvt.cc
+@@ -1086,6 +1086,60 @@ cc_in_cond (rtx cond)
+   return NULL_RTX;
+ }
+ 
++struct noce_cc_reg_set
++{
++  HARD_REG_SET set;
++  unsigned int fixed_regno1;
++  unsigned int fixed_regno2;
++};
++
++/* If DEST is a hard condition-code register, add it to the set in DATA.
++   PAT is the SET or CLOBBER that writes DEST.  */
++
++static void
++noce_record_cc_reg_set (rtx dest, const_rtx pat ATTRIBUTE_UNUSED, void *data)
++{
++  noce_cc_reg_set *cc_regs = (noce_cc_reg_set *) data;
++
++  if (REG_P (dest) && HARD_REGISTER_P (dest)
++      && (GET_MODE_CLASS (GET_MODE (dest)) == MODE_CC
++	  || REGNO (dest) == targetm.flags_regnum
++	  || REGNO (dest) == cc_regs->fixed_regno1
++	  || REGNO (dest) == cc_regs->fixed_regno2))
++    add_to_hard_reg_set (&cc_regs->set, GET_MODE (dest), REGNO (dest));
++}
++
++/* Return true if SEQ writes a condition-code register that still holds a
++   value which is live on exit from TEST_BB.
++
++   An if-converted sequence is emitted immediately before the jump that ends
++   TEST_BB, and the conversion then removes that jump, so a condition code
++   that is live out of TEST_BB is one which a later block still reads.
++   Expanding a conditional move can emit a fresh comparison, and that would
++   destroy it.  */
++
++static bool
++noce_clobbers_live_cc_p (basic_block test_bb, rtx_insn *seq)
++{
++  noce_cc_reg_set cc_regs;
++  CLEAR_HARD_REG_SET (cc_regs.set);
++  cc_regs.fixed_regno1 = INVALID_REGNUM;
++  cc_regs.fixed_regno2 = INVALID_REGNUM;
++  targetm.fixed_condition_code_regs (&cc_regs.fixed_regno1,
++				     &cc_regs.fixed_regno2);
++  for (rtx_insn *insn = seq; insn; insn = NEXT_INSN (insn))
++    note_stores (insn, noce_record_cc_reg_set, &cc_regs);
++
++  bitmap live_out = df_get_live_out (test_bb);
++  hard_reg_set_iterator hrsi;
++  unsigned int regno;
++  EXECUTE_IF_SET_IN_HARD_REG_SET (cc_regs.set, 0, regno, hrsi)
++    if (bitmap_bit_p (live_out, regno))
++      return true;
++
++  return false;
++}
++
+ /* Return sequence of instructions generated by if conversion.  This
+    function calls end_sequence() to end the current stream, ensures
+    that the instructions are unshared, recognizable non-jump insns.
+@@ -1120,6 +1174,10 @@ end_ifcvt_sequence (struct noce_if_info *if_info)
+ 	|| (cc && set_of (cc, insn)))
+       return NULL;
+ 
++  /* CC above only covers the condition code read by the converted branch.  */
++  if (noce_clobbers_live_cc_p (if_info->test_bb, seq))
++    return NULL;
++
+   return seq;
+ }
+ 
+@@ -3815,6 +3873,11 @@ noce_convert_multiple_sets (struct noce_if_info *if_info)
+ 	|| recog_memoized (insn) == -1)
+       return false;
+ 
++  /* This path does not go through end_ifcvt_sequence, so apply the same rule
++     about condition codes that outlive the if-region.  */
++  if (noce_clobbers_live_cc_p (test_bb, seq))
++    return false;
++
+   emit_insn_before_setloc (seq, if_info->jump,
+ 			   INSN_LOCATION (insn_info.last ()->unmodified_insn));
+ 
+
+From dd56d3f49ab8998877f085ec86136ad5f11d598d Mon Sep 17 00:00:00 2001
+From: Kyrylo Tkachov <ktkachov@nvidia.com>
+Date: Mon, 12 Oct 2026 05:51:15 -0700
+Subject: [PATCH] niter: Check that bit count loops test the recurrence PHI
+ [PR128605]
+
+number_of_iterations_popcount, number_of_iterations_cltz and
+number_of_iterations_cltz_complement accept an exit test on a header
+PHI whose latch value is the modified IV, and take the start value from
+the PHI of the IV.  They do not check that the two PHIs are the same.
+Two header PHIs can have the same latch value and different start
+values:
+
+  int
+  f (unsigned x, unsigned y)
+  {
+    unsigned t = x, u = y;
+    int b = 0;
+    for (;;)
+      {
+        t >>= 1;
+        b++;
+        if (u == 0)
+          break;
+        u = t;
+      }
+    return b;
+  }
+
+The loop exits when U is zero, and U starts with Y, but sccp computes
+the number of iterations from X:
+
+  _10 = .CLZ (x_4(D), 32);
+  _11 = (unsigned int) _10;
+  _12 = 33 - _11;
+  b_9 = (int) _12;
+
+so f (0, 1) returns 1 instead of 2.  The popcount form (t &= t - 1) and
+the CTZ form (if (u & 1) break) are wrong in the same way.  GCC 11
+already miscompiles the popcount form.
+
+If the test comes before the modification, require that it tests the
+PHI of the recurrence.
+
+Bootstrapped and tested on aarch64-none-linux-gnu and x86_64-linux.
+
+gcc/ChangeLog:
+
+	PR tree-optimization/128605
+	* tree-ssa-loop-niter.cc (number_of_iterations_popcount): Fail if
+	the exit test uses another header PHI than the recurrence.
+	(number_of_iterations_cltz): Likewise.
+	(number_of_iterations_cltz_complement): Likewise.
+
+gcc/testsuite/ChangeLog:
+
+	PR tree-optimization/128605
+	* gcc.dg/torture/niter-bitcount-1.c: New test.
+
+Signed-off-by: Kyrylo Tkachov <ktkachov@nvidia.com>
+(cherry picked from commit 65b6b8d2063605aa0ccbfa1379b7c0d6033f8e5a)
+---
+ gcc/tree-ssa-loop-niter.cc | 24 ++++++++++++++++++------
+ 1 file changed, 18 insertions(+), 6 deletions(-)
+
+diff --git a/gcc/tree-ssa-loop-niter.cc b/gcc/tree-ssa-loop-niter.cc
+index 11f172c63..013ea12f2 100644
+--- a/gcc/tree-ssa-loop-niter.cc
++++ b/gcc/tree-ssa-loop-niter.cc
+@@ -2107,6 +2107,7 @@ number_of_iterations_popcount (loop_p loop, edge exit,
+ 
+   tree iv_2 = gimple_cond_lhs (cond_stmt);
+   gimple *iv_2_stmt = SSA_NAME_DEF_STMT (iv_2);
++  gimple *test_phi = NULL;
+ 
+   /* If the test comes before the iv modification, then these will actually be
+      iv_1 and a phi node.  */
+@@ -2118,6 +2119,7 @@ number_of_iterations_popcount (loop_p loop, edge exit,
+ 	  == SSA_NAME))
+     {
+       /* iv_2 is actually one of the inputs to the phi.  */
++      test_phi = iv_2_stmt;
+       iv_2 = gimple_phi_arg_def (iv_2_stmt, loop_latch_edge (loop)->dest_idx);
+       iv_2_stmt = SSA_NAME_DEF_STMT (iv_2);
+       modify_before_test = false;
+@@ -2141,11 +2143,13 @@ number_of_iterations_popcount (loop_p loop, edge exit,
+   else
+     return false;
+ 
+-  /* Check the recurrence.  */
++  /* Check the recurrence.  A test before the modification must test the
++     PHI of the recurrence.  */
+   gimple *phi = SSA_NAME_DEF_STMT (iv_1);
+   if (gimple_code (phi) != GIMPLE_PHI
+       || (gimple_bb (phi) != loop_latch_edge (loop)->dest)
+-      || (iv_2 != gimple_phi_arg_def (phi, loop_latch_edge (loop)->dest_idx)))
++      || (iv_2 != gimple_phi_arg_def (phi, loop_latch_edge (loop)->dest_idx))
++      || (test_phi && phi != test_phi))
+     return false;
+ 
+   /* We found a match.  */
+@@ -2449,6 +2453,7 @@ number_of_iterations_cltz (loop_p loop, edge exit,
+     }
+ 
+   gimple *iv_2_stmt = SSA_NAME_DEF_STMT (iv_2);
++  gimple *test_phi = NULL;
+ 
+   /* If the test comes before the iv modification, then these will actually be
+      iv_1 and a phi node.  */
+@@ -2460,6 +2465,7 @@ number_of_iterations_cltz (loop_p loop, edge exit,
+ 	  == SSA_NAME))
+     {
+       /* iv_2 is actually one of the inputs to the phi.  */
++      test_phi = iv_2_stmt;
+       iv_2 = gimple_phi_arg_def (iv_2_stmt, loop_latch_edge (loop)->dest_idx);
+       iv_2_stmt = SSA_NAME_DEF_STMT (iv_2);
+       modify_before_test = false;
+@@ -2476,11 +2482,13 @@ number_of_iterations_cltz (loop_p loop, edge exit,
+ 
+   tree iv_1 = gimple_assign_rhs1 (iv_2_stmt);
+ 
+-  /* Check the recurrence.  */
++  /* Check the recurrence.  A test before the modification must test the
++     PHI of the recurrence.  */
+   gimple *phi = SSA_NAME_DEF_STMT (iv_1);
+   if (gimple_code (phi) != GIMPLE_PHI
+       || (gimple_bb (phi) != loop_latch_edge (loop)->dest)
+-      || (iv_2 != gimple_phi_arg_def (phi, loop_latch_edge (loop)->dest_idx)))
++      || (iv_2 != gimple_phi_arg_def (phi, loop_latch_edge (loop)->dest_idx))
++      || (test_phi && phi != test_phi))
+     return false;
+ 
+   /* We found a match.  */
+@@ -2608,6 +2616,7 @@ number_of_iterations_cltz_complement (loop_p loop, edge exit,
+ 
+   tree iv_2 = gimple_cond_lhs (cond_stmt);
+   gimple *iv_2_stmt = SSA_NAME_DEF_STMT (iv_2);
++  gimple *test_phi = NULL;
+ 
+   /* If the test comes before the iv modification, then these will actually be
+      iv_1 and a phi node.  */
+@@ -2619,6 +2628,7 @@ number_of_iterations_cltz_complement (loop_p loop, edge exit,
+ 	  == SSA_NAME))
+     {
+       /* iv_2 is actually one of the inputs to the phi.  */
++      test_phi = iv_2_stmt;
+       iv_2 = gimple_phi_arg_def (iv_2_stmt, loop_latch_edge (loop)->dest_idx);
+       iv_2_stmt = SSA_NAME_DEF_STMT (iv_2);
+       modify_before_test = false;
+@@ -2635,11 +2645,13 @@ number_of_iterations_cltz_complement (loop_p loop, edge exit,
+ 
+   tree iv_1 = gimple_assign_rhs1 (iv_2_stmt);
+ 
+-  /* Check the recurrence.  */
++  /* Check the recurrence.  A test before the modification must test the
++     PHI of the recurrence.  */
+   gimple *phi = SSA_NAME_DEF_STMT (iv_1);
+   if (gimple_code (phi) != GIMPLE_PHI
+       || (gimple_bb (phi) != loop_latch_edge (loop)->dest)
+-      || (iv_2 != gimple_phi_arg_def (phi, loop_latch_edge (loop)->dest_idx)))
++      || (iv_2 != gimple_phi_arg_def (phi, loop_latch_edge (loop)->dest_idx))
++      || (test_phi && phi != test_phi))
+     return false;
+ 
+   /* We found a match.  */
+
+From 6b405f99da10dab992c1c8d3e5cf131575d7fd2d Mon Sep 17 00:00:00 2001
+From: Kyrylo Tkachov <ktkachov@nvidia.com>
+Date: Wed, 14 Oct 2026 15:51:09 +0200
+Subject: [PATCH] gimple-fold: Test the outer comparison in
+ same_bool_comparison_p [PR129537]
+
+same_bool_comparison_p (EXPR, CODE, OP1, OP2) checks whether EXPR is
+equivalent to OP1 CODE OP2.  If OP1 is a Boolean SSA name defined by a
+comparison, it handles OP1 != 0 and OP1 == 0 by recursing on that
+comparison or its inverse.  It tests the code of the defining comparison
+instead of CODE, though.  For M_1 = x_10(D) != y_11(D) it therefore
+treats M_1 <= 1, which is always true, as x_10(D) == y_11(D), and
+reassoc folds Z_17 in
+
+  V_7 = I1_5 & I2_6;
+  W_14 = V_7 == 0;
+  T_15 = M_1 != 0;
+  Z_17 = W_14 & T_15;
+
+to false, where I1_5 is x_10(D) == y_11(D) and I2_6 is M_1 <= 1.
+
+Test CODE.  The inverted branch can then see any comparison code, so
+honour NaNs when inverting it and give up when the inverse does not
+exist.  The front ends fold such comparisons of Boolean values, so only
+GIMPLE input reaches the wrong answer.
+
+Bootstrapped and tested on aarch64-linux-gnu and x86_64-linux-gnu.
+
+gcc/ChangeLog:
+
+	PR tree-optimization/129537
+	* gimple-fold.cc (same_bool_comparison_p): Test the code of the
+	outer comparison, not that of the definition of OP1.  Honour NaNs
+	when inverting the definition.
+
+gcc/testsuite/ChangeLog:
+
+	* gcc.dg/tree-ssa/reassoc-55.c: New test.
+	* gcc.dg/tree-ssa/ssa-ifcombine-nan-3.c: New test.
+
+Signed-off-by: Kyrylo Tkachov <ktkachov@nvidia.com>
+(cherry picked from commit e08ae151a4be653bf4c4d55d8d54b08c5d620a46)
+---
+ gcc/gimple-fold.cc | 22 +++++++++++-----------
+ 1 file changed, 11 insertions(+), 11 deletions(-)
+
+diff --git a/gcc/gimple-fold.cc b/gcc/gimple-fold.cc
+index d31ece9cc..db5276118 100644
+--- a/gcc/gimple-fold.cc
++++ b/gcc/gimple-fold.cc
+@@ -7193,17 +7193,17 @@ same_bool_comparison_p (const_tree expr, enum tree_code code,
+ 	  && TREE_CODE_CLASS (gimple_assign_rhs_code (s)) == tcc_comparison)
+ 	{
+ 	  enum tree_code c = gimple_assign_rhs_code (s);
+-	  if ((c == NE_EXPR && integer_zerop (op2))
+-	      || (c == EQ_EXPR && integer_nonzerop (op2)))
+-	    return same_bool_comparison_p (expr, c,
+-					   gimple_assign_rhs1 (s),
+-					   gimple_assign_rhs2 (s));
+-	  if ((c == EQ_EXPR && integer_zerop (op2))
+-	      || (c == NE_EXPR && integer_nonzerop (op2)))
+-	    return same_bool_comparison_p (expr,
+-					   invert_tree_comparison (c, false),
+-					   gimple_assign_rhs1 (s),
+-					   gimple_assign_rhs2 (s));
++	  tree rhs1 = gimple_assign_rhs1 (s);
++	  if ((code == EQ_EXPR || code == NE_EXPR)
++	      && TREE_CODE (op2) == INTEGER_CST)
++	    {
++	      /* OP1 == 0 and OP1 != true test the inverse.  */
++	      if ((code == EQ_EXPR) == integer_zerop (op2))
++		c = invert_tree_comparison (c, HONOR_NANS (rhs1));
++	      return (c != ERROR_MARK
++		      && same_bool_comparison_p (expr, c, rhs1,
++						 gimple_assign_rhs2 (s)));
++	    }
+ 	}
+     }
+   return false;
+
+From 3a1b4aa5dab111bc5befb31649f98d661fcda0af Mon Sep 17 00:00:00 2001
+From: Uros Bizjak <ubizjak@gmail.com>
+Date: Wed, 11 Nov 2026 13:44:28 +0100
+Subject: [PATCH] i386: Pass V1TImode aggregates in a full SSE register
+ [PR128625]
+
+classify_argument classified V1TImode as a single SSE eightbyte, so
+aggregates containing a V1TImode member were passed and returned with
+only the low 8 bytes.  Classify it as SSE + SSEUP like the other
+16-byte vector modes.
+
+	PR target/128625
+
+gcc/ChangeLog:
+
+	* config/i386/i386.cc (classify_argument): Classify E_V1TImode
+	as X86_64_SSE_CLASS followed by X86_64_SSEUP_CLASS.
+
+gcc/testsuite/ChangeLog:
+
+	* gcc.target/i386/pr128625.c: New test.
+
+(cherry picked from commit f3ddd8a6e2414b76a0ffda6961907ee32507d845)
+---
+ gcc/config/i386/i386.cc | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/gcc/config/i386/i386.cc b/gcc/config/i386/i386.cc
+index 545cbb337..4bb961d41 100644
+--- a/gcc/config/i386/i386.cc
++++ b/gcc/config/i386/i386.cc
+@@ -2699,10 +2699,10 @@ classify_argument (machine_mode mode, const_tree type,
+     case E_V8BFmode:
+     case E_V2DFmode:
+     case E_V2DImode:
++    case E_V1TImode:
+       classes[0] = X86_64_SSE_CLASS;
+       classes[1] = X86_64_SSEUP_CLASS;
+       return 2;
+-    case E_V1TImode:
+     case E_V1DImode:
+     case E_V2SFmode:
+     case E_V2SImode:
+
+From 5f41c4059e24adf272aa9b740ae9ada6daeb17c0 Mon Sep 17 00:00:00 2001
+From: Uros Bizjak <ubizjak@gmail.com>
+Date: Thu, 10 Dec 2026 08:08:10 +0100
+Subject: [PATCH] lra: Do not share hard reg with input used in output address
+ [PR129422]
+
+When match_reload processes a matching constraint where the input
+operand dies in the insn, it calls lra_assign_reg_val to let the
+input pseudo and the new reload pseudo share a hard register.
+However, the REG_DEAD note is valid only for the original insn.  When
+the output operand is a MEM whose address uses the input pseudo, the
+output reload moves the store after the insn and the input pseudo
+stays live until that store.  The cmov result then overwrites the
+address register and the store goes to the wrong address:
+
+  218: r184:DI=zero_extend({(geu(flags:CC,0))?r107:SI:r184:DI#0})
+      REG_DEAD r121:DI
+  343: r184:DI#0=r121:DI#0
+  344: [r121:DI*0x8+`a']=r184:DI
+
+with r121 and r184 both allocated to %rax.
+
+The equal-mode path already checks this with regno_val_use_in on
+OUT_RTX.  Add the same check to the paths where the input is
+narrower or wider than the output.
+
+Assisted-by: Claude Opus 5.5
+
+	PR rtl-optimization/129422
+
+gcc/ChangeLog:
+
+	* lra-constraints.cc (match_reload): Do not assign the same
+	value to the input pseudo and the reload pseudo when the input
+	pseudo is used in the output operand.
+
+gcc/testsuite/ChangeLog:
+
+	* gcc.target/i386/pr129422.c: New test.
+
+(cherry picked from commit b16a3266933d01655c33634a541fac949b9aae26)
+---
+ gcc/lra-constraints.cc | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/gcc/lra-constraints.cc b/gcc/lra-constraints.cc
+index a567b19fc..d1d839e85 100644
+--- a/gcc/lra-constraints.cc
++++ b/gcc/lra-constraints.cc
+@@ -1163,6 +1163,8 @@ match_reload (signed char out, signed char *ins, signed char *outs,
+ 	     pseudos still live where reload pseudos dies.  */
+ 	  if (REG_P (in_rtx) && (int) REGNO (in_rtx) < lra_new_regno_start
+ 	      && find_regno_note (curr_insn, REG_DEAD, REGNO (in_rtx))
++	      && (out < 0
++		  || regno_val_use_in (REGNO (in_rtx), out_rtx) == NULL_RTX)
+ 	      && (!early_clobber_p
+ 		  || check_conflict_input_operands(REGNO (in_rtx), ins)))
+ 	    lra_assign_reg_val (REGNO (in_rtx), REGNO (reg));
+@@ -1194,6 +1196,9 @@ match_reload (signed char out, signed char *ins, signed char *outs,
+ 		  && GET_MODE (subreg_reg) == outmode
+ 		  && known_eq (SUBREG_BYTE (in_rtx), SUBREG_BYTE (new_in_reg))
+ 		  && find_regno_note (curr_insn, REG_DEAD, REGNO (subreg_reg))
++		  && (out < 0
++		      || (regno_val_use_in (REGNO (subreg_reg), out_rtx)
++			  == NULL_RTX))
+ 		  && (! early_clobber_p
+ 		      || check_conflict_input_operands (REGNO (subreg_reg),
+ 							ins)))
+
+From 534ab5573a194ad96c0b5bfd6ba4c1f9adf07aec Mon Sep 17 00:00:00 2001
+From: Eric Botcazou <ebotcazou@adacore.com>
+Date: Mon, 14 Dec 2026 19:43:25 +0100
+Subject: [PATCH] Fix incorrect memcmp folding with reverse SSO
+
+This is a regression introduced in GCC 11 by the optimization added for
+PR tree-opt/78257: the memcmp folding encodes the initializer by invoking
+native_encode_initializer without checking that it is stored in the native
+storage order but, as pointed out in the audit trail, the fix needs to deal
+with the nested case, so probably belongs in native_encode_initializer.
+
+gcc/
+	PR tree-optimization/127925
+	* fold-const.cc (native_encode_initializer) <CONSTRUCTOR>: Return 0
+	if the constructor's type has the reverse storage order.
+
+gcc/testsuite/
+	* gcc.dg/sso-24.c: New test.
+---
+ gcc/fold-const.cc | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/gcc/fold-const.cc b/gcc/fold-const.cc
+index 56503e570..8e923925d 100644
+--- a/gcc/fold-const.cc
++++ b/gcc/fold-const.cc
+@@ -7979,6 +7979,8 @@ native_encode_initializer (tree init, unsigned char *ptr, int len,
+       return r;
+     case CONSTRUCTOR:
+       tree type = TREE_TYPE (init);
++      if (AGGREGATE_TYPE_P (type) && TYPE_REVERSE_STORAGE_ORDER (type))
++	return 0;
+       HOST_WIDE_INT total_bytes = int_size_in_bytes (type);
+       if (total_bytes < 0)
+ 	return 0;
+
+From d788ba2d1982ad255a9f4b55b578592e8a2f3bef Mon Sep 17 00:00:00 2001
+From: Eric Botcazou <ebotcazou@adacore.com>
+Date: Tue, 15 Dec 2026 13:00:45 +0100
+Subject: [PATCH] Fix incorrect memcpy & memset optimization with reverse SSO
+
+The incorrect memcpy optimization is a regression in GCC 11 and later, while
+the incorrect memset optimization is a regression in GCC 10 and later.  They
+come from a loophole in their respective path in the vn_reference_lookup_3
+function, which already has appropriate guards on the other paths.
+
+gcc/
+	PR tree-optimization/127926
+	* tree-ssa-sccvn.cc (vn_reference_lookup_3): In the memset case,
+	flip the endianness test if the reference is in reverse order.
+	Fold a guard for the reverse order in a couple of other cases.
+	In the memcpy case, add guards for the reverse order.
+
+gcc/testsuite/
+	* gcc.dg/sso-25.c: New test.
+	* gcc.dg/sso-26.c: Likewise.
+---
+ gcc/tree-ssa-sccvn.cc | 13 ++++++-------
+ 1 file changed, 6 insertions(+), 7 deletions(-)
+
+diff --git a/gcc/tree-ssa-sccvn.cc b/gcc/tree-ssa-sccvn.cc
+index 362e76493..00df210a0 100644
+--- a/gcc/tree-ssa-sccvn.cc
++++ b/gcc/tree-ssa-sccvn.cc
+@@ -3124,7 +3124,8 @@ vn_reference_lookup_3 (ao_ref *ref, tree vuse, void *data_,
+ 	      unsigned char *buf = XALLOCAVEC (unsigned char, buflen);
+ 	      memset (buf, TREE_INT_CST_LOW (gimple_call_arg (def_stmt, 1)),
+ 		      buflen);
+-	      if (BYTES_BIG_ENDIAN)
++	      if (reverse_storage_order_for_component_p (vr->operands)
++		  ? !BYTES_BIG_ENDIAN : BYTES_BIG_ENDIAN)
+ 		{
+ 		  unsigned int amnt
+ 		    = (((unsigned HOST_WIDE_INT) offseti + sizei)
+@@ -3250,15 +3251,13 @@ vn_reference_lookup_3 (ao_ref *ref, tree vuse, void *data_,
+       tree base2;
+       poly_int64 offset2, size2, maxsize2;
+       HOST_WIDE_INT offset2i, size2i;
+-      bool reverse;
+       gcc_assert (lhs_ref_ok);
+       base2 = ao_ref_base (&lhs_ref);
+       offset2 = lhs_ref.offset;
+       size2 = lhs_ref.size;
+       maxsize2 = lhs_ref.max_size;
+-      reverse = reverse_storage_order_for_component_p (lhs);
+       if (base2
+-	  && !reverse
++	  && !reverse_storage_order_for_component_p (lhs)
+ 	  && !storage_order_barrier_p (lhs)
+ 	  && known_eq (maxsize2, size2)
+ 	  && adjust_offsets_for_equal_base_address (base, &offset,
+@@ -3406,15 +3405,13 @@ vn_reference_lookup_3 (ao_ref *ref, tree vuse, void *data_,
+       tree base2;
+       poly_int64 offset2, size2, maxsize2;
+       HOST_WIDE_INT offset2i, size2i, offseti;
+-      bool reverse;
+       gcc_assert (lhs_ref_ok);
+       base2 = ao_ref_base (&lhs_ref);
+       offset2 = lhs_ref.offset;
+       size2 = lhs_ref.size;
+       maxsize2 = lhs_ref.max_size;
+-      reverse = reverse_storage_order_for_component_p (lhs);
+       tree def_rhs = gimple_assign_rhs1 (def_stmt);
+-      if (!reverse
++      if (!reverse_storage_order_for_component_p (lhs)
+ 	  && !storage_order_barrier_p (lhs)
+ 	  && known_size_p (maxsize2)
+ 	  && known_eq (maxsize2, size2)
+@@ -3906,6 +3903,8 @@ vn_reference_lookup_3 (ao_ref *ref, tree vuse, void *data_,
+      can modify the storage order of objects (see storage_order_barrier_p).  */
+   else if (data->vn_walk_kind == VN_WALKREWRITE
+ 	   && is_gimple_reg_type (vr->type)
++	   && !reverse_storage_order_for_component_p (vr->operands)
++	   && !contains_storage_order_barrier_p (vr->operands)
+ 	   /* ???  Handle BCOPY as well.  */
+ 	   && (gimple_call_builtin_p (def_stmt, BUILT_IN_MEMCPY)
+ 	       || gimple_call_builtin_p (def_stmt, BUILT_IN_MEMCPY_CHK)
+
+From 5a53f527ed223d97583521da893d1424720762ad Mon Sep 17 00:00:00 2001
+From: Kyrylo Tkachov <ktkachov@nvidia.com>
+Date: Thu, 15 Oct 2026 20:08:43 +0200
+Subject: [PATCH] match.pd: Check operand types of signed SAT_ADD [PR127916]
+
+.SAT_ADD saturates in the type of its first operand.  Two
+signed_integer_sat_add forms do not check that this is the result type.
+
+The .ADD_OVERFLOW (X, Y) form lost its types_match check in r15-6406:
+
+  signed char
+  another_sat (int a, int b)
+  {
+    signed char r;
+    if (__builtin_add_overflow (a, b, &r))
+      return a < 0 ? SCHAR_MIN : SCHAR_MAX;
+    return r;
+  }
+
+  __complex__ signed char _6;
+  ...
+  _6 = .ADD_OVERFLOW (a_4(D), b_5(D));
+  _2 = IMAGPART_EXPR <_6>;
+  if (_2 != 0)
+  ...
+  _1 = REALPART_EXPR <_6>;
+  ...
+  _11 = _10 ^ 127;
+  # _3 = PHI <_11(4), _1(3)>
+
+widening_mul replaces the PHI with _3 = .SAT_ADD (a_4(D), b_5(D)), which
+saturates in int, so another_sat (-1, 200) returns -57 instead of -128.
+The vectorizer goes wrong in the same way.  Operands of the other sign
+and constants that do not fit the result type also go wrong.
+
+The IMM = -1 form matches X + -1 under a conversion to the result type,
+which can change the precision:
+
+  short
+  dec (int a)
+  {
+    unsigned ua = a, r = ua - 1;
+    if ((a & (int) -ua) < 0)
+      r = 0x8000u;
+    return r;
+  }
+
+At -Os this ICEs in wi::eq_p when checking is enabled.  Without checking,
+dec (INT_MIN) returns 0 instead of -32768.
+
+Require X to have the result type in both forms.  In the .ADD_OVERFLOW
+form, also require Y to have it or to be a constant that fits it.  Both
+callers convert such a constant.  Assert in the SAT_ADD callers that the
+first operand has the result type.
+
+Narrower Y operands no longer match.  Trunk got those right only because
+expand converts each .SAT_ADD operand.
+
+Bootstrapped and tested as part of the series on
+aarch64-unknown-linux-gnu and x86_64-pc-linux-gnu.
+
+Backport notes: gcc/match-sat-alu.pd does not exist on this branch. The
+change is applied to the same patterns in gcc/match.pd.
+match_saturation_add_with_assign returns void here, so the new assert is
+added without changing its return statements.
+
+	PR tree-optimization/127916
+
+gcc/ChangeLog:
+
+	* match.pd (signed_integer_sat_add): Check the operand types
+	of the .ADD_OVERFLOW form and of the IMM = -1 form.
+	* tree-ssa-math-opts.cc (match_saturation_add_with_assign): Assert
+	that the first operand has the type of the result.
+	(match_saturation_add): Likewise.
+	* tree-vect-patterns.cc (vect_recog_sat_add_pattern): Likewise.
+
+gcc/testsuite/ChangeLog:
+
+	* gcc.dg/torture/pr127916.c: New test.
+
+Signed-off-by: Kyrylo Tkachov <ktkachov@nvidia.com>
+(cherry picked from commit e8621d3bdaf022078b98614a003ea2f5bf95e7b4)
+---
+ gcc/match.pd              | 11 +++++++++--
+ gcc/tree-ssa-math-opts.cc | 15 +++++++++++++--
+ gcc/tree-vect-patterns.cc |  4 ++++
+ 3 files changed, 26 insertions(+), 4 deletions(-)
+
+diff --git a/gcc/match.pd b/gcc/match.pd
+index d01badac1..f6830075e 100644
+--- a/gcc/match.pd
++++ b/gcc/match.pd
+@@ -3623,7 +3623,12 @@ DEFINE_INT_AND_FLOAT_ROUND_FN (RINT)
+       SAT_S_ADD = IMAGPART_EXPR (SUM) != 0 ? (-(T)(X < 0) ^ MAX) : SUM  */
+   (cond^ (ne (imagpart (IFN_ADD_OVERFLOW:c@2 @0 @1)) integer_zerop)
+ 	 (signed_integer_sat_val @0)
+-	 (realpart @2)))
++	 (realpart @2))
++  /* The overflow flag describes X + Y in T only when X and Y are values
++     of T.  The callers convert a constant Y to T.  */
++  (if (types_match (type, @0)
++       && (types_match (type, @1)
++	   || (TREE_CODE (@1) == INTEGER_CST && int_fits_type_p (@1, type))))))
+  (match (signed_integer_sat_add @0 @1)
+   /* T SUM = (T)((UT)X + (UT)Y)
+      SAT_S_ADD = (X ^ SUM) < 0 & ~((X ^ Y) < 0) ? (-(T)(X < 0) ^ MAX) : SUM  */
+@@ -3661,7 +3666,9 @@ DEFINE_INT_AND_FLOAT_ROUND_FN (RINT)
+      wide_int c2 = wi::to_wide (@2);
+      wide_int sum = wi::add (c1, c2);
+     }
+-    (if (wi::eq_p (sum, wi::max_value (precision, SIGNED))))))
++    /* The outer conversion must not change the type of X.  */
++    (if (types_match (type, @0)
++	 && wi::eq_p (sum, wi::max_value (precision, SIGNED))))))
+ 
+ (match (signed_integer_sat_add @0 @1)
+   /* T SUM = (T)((UT)X + (UT)IMM)
+diff --git a/gcc/tree-ssa-math-opts.cc b/gcc/tree-ssa-math-opts.cc
+index ebf6fe035..46f11305e 100644
+--- a/gcc/tree-ssa-math-opts.cc
++++ b/gcc/tree-ssa-math-opts.cc
+@@ -4195,8 +4195,14 @@ match_saturation_add_with_assign (gimple_stmt_iterator *gsi, gassign *stmt)
+ 
+   if (gimple_unsigned_integer_sat_add (lhs, ops, NULL)
+       || gimple_signed_integer_sat_add (lhs, ops, NULL))
+-    build_saturation_binary_arith_call_and_replace (gsi, IFN_SAT_ADD, lhs,
+-						    ops[0], ops[1]);
++    {
++      /* .SAT_ADD saturates in the type of its first operand, which must be
++	 the type of the result.  */
++      gcc_checking_assert (types_compatible_p (TREE_TYPE (lhs),
++					       TREE_TYPE (ops[0])));
++      build_saturation_binary_arith_call_and_replace (gsi, IFN_SAT_ADD, lhs,
++						      ops[0], ops[1]);
++    }
+ }
+ 
+ /*
+@@ -4251,6 +4257,11 @@ match_saturation_add (gimple_stmt_iterator *gsi, gphi *phi)
+       && !gimple_signed_integer_sat_add (phi_result, ops, NULL))
+     return false;
+ 
++  /* .SAT_ADD saturates in the type of its first operand, which must be the
++     type of the result.  */
++  gcc_checking_assert (types_compatible_p (TREE_TYPE (phi_result),
++					   TREE_TYPE (ops[0])));
++
+   if (!TYPE_UNSIGNED (TREE_TYPE (ops[0])) && TREE_CODE (ops[1]) == INTEGER_CST)
+     ops[1] = fold_convert (TREE_TYPE (ops[0]), ops[1]);
+ 
+diff --git a/gcc/tree-vect-patterns.cc b/gcc/tree-vect-patterns.cc
+index 8136b1ddc..44f76b4d7 100644
+--- a/gcc/tree-vect-patterns.cc
++++ b/gcc/tree-vect-patterns.cc
+@@ -4678,6 +4678,10 @@ vect_recog_sat_add_pattern (vec_info *vinfo, stmt_vec_info stmt_vinfo,
+   if (gimple_unsigned_integer_sat_add (lhs, ops, NULL)
+       || gimple_signed_integer_sat_add (lhs, ops, NULL))
+     {
++      /* .SAT_ADD saturates in the type of its first operand, which must be
++	 the type of the result.  */
++      gcc_checking_assert (types_compatible_p (TREE_TYPE (lhs),
++					       TREE_TYPE (ops[0])));
+       if (TREE_CODE (ops[1]) == INTEGER_CST)
+ 	ops[1] = fold_convert (TREE_TYPE (ops[0]), ops[1]);
+ 
+
+From 13a7b5e671203cb7743c49e6b2fd6265b8464732 Mon Sep 17 00:00:00 2001
+From: Alfie Richards <alfie.richards@arm.com>
+Date: Tue, 15 Dec 2026 10:50:42 +0000
+Subject: [PATCH] fix: vect: Fix LOOP_VINFO_NON_LINEAR_IV calculation.
+
+Previously LOOP_VINFO_NON_LINEAR_IV was being overwritten with the last
+IV's linearity, rather than OR'ing with previous value.
+
+gcc/ChangeLog:
+
+	* tree-vect-loop.cc (vect_analyze_scalar_cycles_1): Fix
+	LOOP_VINFO_NON_LINEAR_IV calculation.
+
+(cherry picked from commit f53af1d35896250cf15bffd7043a3e5de4881f34)
+---
+ gcc/tree-vect-loop.cc | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/gcc/tree-vect-loop.cc b/gcc/tree-vect-loop.cc
+index 67b36d02a..4fc5a4ed5 100644
+--- a/gcc/tree-vect-loop.cc
++++ b/gcc/tree-vect-loop.cc
+@@ -407,7 +407,7 @@ vect_analyze_scalar_cycles_1 (loop_vec_info loop_vinfo, class loop *loop)
+ 
+       /* Mark if we have a non-linear IV.  */
+       LOOP_VINFO_NON_LINEAR_IV (loop_vinfo)
+-	= STMT_VINFO_LOOP_PHI_EVOLUTION_TYPE (stmt_vinfo) != vect_step_op_add;
++	|= STMT_VINFO_LOOP_PHI_EVOLUTION_TYPE (stmt_vinfo) != vect_step_op_add;
+     }
+ 
+ 
+
+From 4dd2c3324776c44a7de259bd70386147f1ac7d11 Mon Sep 17 00:00:00 2001
+From: liuhongt <hongtao.liu@intel.com>
+Date: Mon, 14 Dec 2026 23:39:43 -0800
+Subject: [PATCH] vect: Use the operand's signedness when narrowing FLOAT_EXPR
+ [PR129557]
+
+When a vector FLOAT_EXPR has no direct target support, the vectorizer
+converts through a narrower signed integer type if the value range of
+the operand fits.  The check used wi::min_precision with SIGNED for
+any operand type, so an unsigned range such as [2, 0xfffffffffffffffe]
+was read as [2, -2] and accepted, and the result was wrong.
+
+Use the signedness of the operand.  The narrowed type is signed, so an
+unsigned operand has to fit in one bit less.  Do the same in
+supportable_indirect_convert_operation.
+
+	PR tree-optimization/129557
+	* tree-vect-stmts.cc (vectorizable_conversion): Check the range
+	of an unsigned operand as unsigned when narrowing a FLOAT_EXPR.
+	(supportable_indirect_convert_operation): Likewise.
+
+	* gcc.dg/vect/pr129557.c: New test.
+	* gcc.target/i386/pr129557.c: New test.
+
+(cherry picked from commit 3e8fea4bdbe43570f8a8c576f2f631c93c14ed40)
+---
+ gcc/tree-vect-stmts.cc | 24 +++++++++++++++---------
+ 1 file changed, 15 insertions(+), 9 deletions(-)
+
+diff --git a/gcc/tree-vect-stmts.cc b/gcc/tree-vect-stmts.cc
+index 00cc5e6df..200265e53 100644
+--- a/gcc/tree-vect-stmts.cc
++++ b/gcc/tree-vect-stmts.cc
+@@ -5690,10 +5690,13 @@ vectorizable_conversion (vec_info *vinfo,
+ 		  || !vect_get_range_info (def, &op_min_value, &op_max_value))
+ 		goto unsupported;
+ 
+-	      if ((wi::min_precision (op_max_value, SIGNED)
+-		   > GET_MODE_BITSIZE (lhs_mode))
+-		  || (wi::min_precision (op_min_value, SIGNED)
+-		      > GET_MODE_BITSIZE (lhs_mode)))
++	      /* The narrowed type is signed, so an unsigned operand has to
++		 fit in one bit less.  */
++	      signop sgn = TYPE_SIGN (TREE_TYPE (def));
++	      unsigned int prec = (GET_MODE_BITSIZE (lhs_mode)
++				   - (sgn == UNSIGNED));
++	      if (wi::min_precision (op_max_value, sgn) > prec
++		  || wi::min_precision (op_min_value, sgn) > prec)
+ 		goto unsupported;
+ 	    }
+ 
+@@ -14607,13 +14610,13 @@ supportable_indirect_convert_operation (code_helper code,
+ 	  if (demotion && float_expr_p)
+ 	    {
+ 	      wide_int op_min_value, op_max_value;
++	      tree def = op0;
+ 	      /* For vector form, it looks like op0 doesn't have RANGE_INFO.
+ 		 In the future, if it is supported, changes may need to be made
+ 		 to this part, such as checking the RANGE of each element
+ 		 in the vector.  */
+ 	      if (slp_op0)
+ 		{
+-		  tree def;
+ 		  /* ???  Merge ranges in case of more than one lane.  */
+ 		  if (SLP_TREE_LANES (slp_op0) != 1
+ 		      || !(def = vect_get_slp_scalar_def (slp_op0, 0))
+@@ -14628,11 +14631,14 @@ supportable_indirect_convert_operation (code_helper code,
+ 						&op_max_value))
+ 		break;
+ 
++	      /* The intermediate type is signed, so an unsigned operand has to
++		 fit in one bit less.  */
++	      signop sgn = TYPE_SIGN (TREE_TYPE (def));
++	      unsigned int prec = (GET_MODE_BITSIZE (cvt_mode)
++				   - (sgn == UNSIGNED));
+ 	      if (cvt_type == NULL_TREE
+-		  || (wi::min_precision (op_max_value, SIGNED)
+-		      > TYPE_PRECISION (cvt_type))
+-		  || (wi::min_precision (op_min_value, SIGNED)
+-		      > TYPE_PRECISION (cvt_type)))
++		  || wi::min_precision (op_max_value, sgn) > prec
++		  || wi::min_precision (op_min_value, sgn) > prec)
+ 		continue;
+ 	    }
+ 
+
+From 7ab93dcdbc5b0f2020aeccc995baeff9802507e6 Mon Sep 17 00:00:00 2001
+From: Stefan Schulze Frielinghaus <stefansf@gcc.gnu.org>
+Date: Fri, 16 Oct 2026 16:40:26 +0200
+Subject: [PATCH] explow: Restore stack_pointer_delta for allocate_stack
+ [PR114432]
+
+Function allocate_dynamic_stack_space() saves and restores
+stack_pointer_delta only if expander allocate_stack is not available.
+On s390 with -mbackchain the expander becomes available and changes
+stack_pointer_delta indirectly by calling into anti_adjust_stack()
+(as the else branch does when the expander is not available).  In that
+case nothing is saved or restored, so the altered stack_pointer_delta
+leaks.  With -fstack-check, expand_function_end() emits a function-entry
+probe through anti_adjust_stack_and_probe() which then picks up the
+leaked value.  This can be observed in reproducer pr114432-1.c where the
+entry-probe insns 47 and 50 carry wrong REG_ARGS_SIZE notes:
+
+(insn 47 2 48 2 (parallel [
+            (set (reg/f:DI 15 %r15)
+                (plus:DI (reg/f:DI 15 %r15)
+                    (const_int -8216 [0xffffffffffffdfe8])))
+            (clobber (reg:CC 33 %cc))
+        ]) "pr114432-1.c":7:1 -1
+     (expr_list:REG_ARGS_SIZE (const_int 8304 [0x2070])  <--- should be 8216
+        (nil)))
+...
+(insn 50 49 3 2 (parallel [
+            (set (reg/f:DI 15 %r15)
+                (plus:DI (reg/f:DI 15 %r15)
+                    (const_int 8216 [0x2018])))
+            (clobber (reg:CC 33 %cc))
+        ]) "pr114432-1.c":7:1 -1
+     (expr_list:REG_ARGS_SIZE (const_int 88 [0x58])      <--- should be 0
+        (nil)))
+...
+(insn 30 29 31 7 (set (reg/f:DI 15 %r15)
+        (reg/f:DI 62 [ saved_stack.1_6 ])) -1
+     (expr_list:REG_ARGS_SIZE (const_int 0 [0])          <--- ok
+        (nil)))
+
+Here the constant-sized alloca with a size of 88 bytes leaks into
+REG_ARGS_SIZE (8304 = 8216 + 88).  Note, REG_ARGS_SIZE for insn 30 is
+correct since the insn restores the stack pointer after the alloca (the
+zero is hard coded in expand_stack_restore()).
+
+The entry probe, ending in insn 50, falls through into the loop head
+with the leaked 88 bytes, whereas the back edge of the loop arrives with
+0 bytes (insn 30 restores the stack).  Due to those two traces with
+differing args_sizes, args_size_undefined is set.  Because -fexceptions
+makes a call in the loop trace possibly throwing, and no insn in that
+trace sets args_size before the first throwing call,
+args_size_defined_for_eh is not set.  This renders the assert
+
+  gcc_assert (!ti->args_size_undefined || ti->args_size_defined_for_eh);
+
+failing in connect_traces().
+
+Fixed by saving/restoring stack_pointer_delta for allocate_stack, too.
+
+	PR middle-end/114432
+
+gcc/ChangeLog:
+
+	* explow.cc (allocate_dynamic_stack_space): Save and restore
+	stack_pointer_delta also if expander allocate_stack is
+	available.
+
+gcc/testsuite/ChangeLog:
+
+	* gcc.target/s390/pr114432-1.c: New test.
+
+(cherry picked from commit 8d381a5e520aeebe387c6f6353357e76d489ed7f)
+---
+ gcc/explow.cc | 16 +++++++---------
+ 1 file changed, 7 insertions(+), 9 deletions(-)
+
+diff --git a/gcc/explow.cc b/gcc/explow.cc
+index 2d228d199..d83a94c04 100644
+--- a/gcc/explow.cc
++++ b/gcc/explow.cc
+@@ -1592,6 +1592,8 @@ allocate_dynamic_stack_space (rtx size, unsigned size_align,
+   /* Don't let anti_adjust_stack emit notes.  */
+   suppress_reg_args_size = true;
+ 
++  poly_int64 saved_stack_pointer_delta = stack_pointer_delta;
++
+   /* Perform the required allocation from the stack.  Some systems do
+      this differently than simply incrementing/decrementing from the
+      stack pointer, such as acquiring the space by calling malloc().  */
+@@ -1607,8 +1609,6 @@ allocate_dynamic_stack_space (rtx size, unsigned size_align,
+     }
+   else
+     {
+-      poly_int64 saved_stack_pointer_delta;
+-
+       if (!STACK_GROWS_DOWNWARD)
+ 	emit_move_insn (target, force_operand (addr, target));
+ 
+@@ -1636,8 +1636,6 @@ allocate_dynamic_stack_space (rtx size, unsigned size_align,
+ 	  emit_label (space_available);
+ 	}
+ 
+-      saved_stack_pointer_delta = stack_pointer_delta;
+-
+       /* If stack checking or stack clash protection is requested,
+ 	 then probe the stack while allocating space from it.  */
+       if (flag_stack_check && STACK_CHECK_MOVING_SP)
+@@ -1647,15 +1645,15 @@ allocate_dynamic_stack_space (rtx size, unsigned size_align,
+       else
+ 	anti_adjust_stack (size);
+ 
+-      /* Even if size is constant, don't modify stack_pointer_delta.
+-	 The constant size alloca should preserve
+-	 crtl->preferred_stack_boundary alignment.  */
+-      stack_pointer_delta = saved_stack_pointer_delta;
+-
+       if (STACK_GROWS_DOWNWARD)
+ 	emit_move_insn (target, force_operand (addr, target));
+     }
+ 
++  /* Even if size is constant, don't modify stack_pointer_delta.
++     The constant size alloca should preserve
++     crtl->preferred_stack_boundary alignment.  */
++  stack_pointer_delta = saved_stack_pointer_delta;
++
+   suppress_reg_args_size = false;
+ 
+   /* Finish up the split stack handling.  */
+
+From 5249eb2fc360d4715ceb3daeb25284bab4acf0c9 Mon Sep 17 00:00:00 2001
+From: Kyrylo Tkachov <ktkachov@nvidia.com>
+Date: Tue, 29 Sep 2026 17:58:03 +0200
+Subject: [PATCH] profile: recover the counts of computed goto edges [PR129570]
+
+This is an alternative to
+https://gcc.gnu.org/pipermail/gcc-patches/2026-August/728947.html, which
+answered Honza's comments at
+https://gcc.gnu.org/pipermail/gcc-patches/2026-August/728898.html, respun to
+address the Sashiko review on the previous version.  That
+patch gives each target of a computed goto an even, guessed share of the
+remaining probability.  This patch recovers the measured count of each
+target instead.  This is better: the targets keep their measured
+distribution, so bb-reorder knows the likely target, which was a point of
+the review.  The entry count and the consistency of the profile also
+become correct, and 728947 does not fix these.  Ignored edges that are
+not computed goto edges, for example those of setjmp receivers, keep
+their current probabilities.
+
+branch_prob cannot instrument abnormal edges.  It replaces each of them by
+two fake edges, from the entry block to the destination and from the
+source to the exit block.  It ignores the abnormal edge.  The ignored edge
+keeps a zero count.  So compute_branch_probabilities gives every edge of a
+factored computed goto a precise never probability, although the blocks
+it reaches have measured counts.
+
+Since r16-4164, rebuild_frequencies calls determine_unlikely_bbs for
+read profiles.  Its forward propagation cannot pass the dispatch, so it
+sets the count of the whole dispatch loop to zero.  When ceval.c of
+CPython 3.14.5 is compiled with its training profile, 2851 of the 2899
+blocks of _PyEval_EvalFrameDefault end up as never executed.  The fake
+flow also inflates the entry count, so the node count of that function
+counts its dispatches as calls.
+
+When the only abnormal edge into a block comes from a computed goto, the
+fake edge from the entry block carries exactly its flow.  Move the flow
+back to the abnormal edge.  Remove it from the fake edge of the computed
+goto and from the entry and exit counts.  The profile stays
+flow-consistent, the dispatch keeps its measured targets and the entry
+count becomes the number of calls again.  In the same compilation, 645
+of the 2908 blocks of _PyEval_EvalFrameDefault keep a zero count, the
+code that the training run did not execute.
+
+In gcc.dg/tree-prof/comp-goto-2.c, run is called 10 times and dispatches
+20020 times.  The edges from its dispatch change as follows, and the node
+count of run changes from 20030 to 10:
+
+  target    before              after
+  op_inc    [never] count:0     [0.0%] count:10
+  op_dec    [never] count:0     [50.0%] count:10000
+  op_jnz    [never] count:0     [50.0%] count:10000
+  op_halt   [never] count:0     [0.0%] count:10
+
+On CPython 3.14.5 built with PGO and LTO on aarch64 (Neoverse V2), this
+patch reduces the geometric mean run time of 17 pyperformance benchmarks
+by 8.9% compared to trunk.  In the python binary,
+_PyEval_EvalFrameDefault has 80% fewer stack accesses and 10% fewer
+instructions.
+
+Bootstrapped and regression tested on aarch64-unknown-linux-gnu and
+x86_64-pc-linux-gnu.
+
+Backport notes: gcc-16 lacks commit 87b07d2a5ed (bb-reorder: Unfactor
+loop switch dispatches), which renamed the compgotos dump message.  The
+test scans for "Duplicating computed goto" instead of "Duplicating
+dispatch".
+
+gcc/ChangeLog:
+
+	PR middle-end/129570
+	* profile.cc (compute_branch_probabilities): Move the flow of the
+	fake edges of a computed goto back to its abnormal edges.
+
+gcc/testsuite/ChangeLog:
+
+	PR middle-end/129570
+	* gcc.dg/tree-prof/comp-goto-2.c: New test.
+	* gcc.dg/tree-prof/comp-goto-3.c: New test.
+
+Signed-off-by: Kyrylo Tkachov <ktkachov@nvidia.com>
+(cherry picked from commit b77b8c76675b821769265d58373effa253a9627d)
+---
+ gcc/profile.cc | 56 ++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 56 insertions(+)
+
+diff --git a/gcc/profile.cc b/gcc/profile.cc
+index 17841fc72..933c5458c 100644
+--- a/gcc/profile.cc
++++ b/gcc/profile.cc
+@@ -666,6 +666,62 @@ compute_branch_probabilities (unsigned cfg_checksum, unsigned lineno_checksum)
+        error ("corrupted profile info: profile data is not flow-consistent");
+    }
+ 
++  /* branch_prob replaced each abnormal edge by fake edges from the entry
++     block to its destination and from its source to the exit block.  When
++     the only abnormal predecessor of a block is a computed goto, the fake
++     edge from the entry block carries exactly the flow of that edge.  Move
++     it back to the edge so that the dispatch keeps its measured targets.  */
++  if (!inconsistent || flag_profile_correction)
++    {
++      for (edge fake : ENTRY_BLOCK_PTR_FOR_FN (cfun)->succs)
++	{
++	  if (!(fake->flags & EDGE_FAKE) || EDGE_INFO (fake)->ignore)
++	    continue;
++
++	  edge abnormal = NULL;
++	  unsigned num_ignored = 0;
++	  for (edge e : fake->dest->preds)
++	    if (EDGE_INFO (e)->ignore)
++	      {
++		abnormal = e;
++		num_ignored++;
++	      }
++	  if (num_ignored != 1)
++	    continue;
++	  gimple *last = last_nondebug_stmt (abnormal->src);
++	  if (!last || !computed_goto_p (last))
++	    continue;
++
++	  /* The fake edge from the computed goto to the exit block carries the
++	     flow, unless the block also has a fake edge from the entry block
++	     and that one took the place of it on the spanning tree.  */
++	  edge out = find_edge (abnormal->src, EXIT_BLOCK_PTR_FOR_FN (cfun));
++	  if (!out || EDGE_INFO (out)->ignore)
++	    continue;
++	  /* Counters of a program with threads need not be consistent, so do
++	     not move more than the computed goto has left.  */
++	  gcov_type flow = MIN (edge_gcov_count (fake), edge_gcov_count (out));
++	  if (flow <= 0)
++	    continue;
++
++	  edge_gcov_count (abnormal) = flow;
++	  edge_gcov_count (fake) -= flow;
++	  edge_gcov_count (out) -= flow;
++	  bb_gcov_count (ENTRY_BLOCK_PTR_FOR_FN (cfun)) -= flow;
++	  bb_gcov_count (EXIT_BLOCK_PTR_FOR_FN (cfun)) -= flow;
++	  /* An emptied fake edge was not measured to be dead, so keep it from
++	     turning a partial profile into a guess below.  */
++	  if (!edge_gcov_count (fake))
++	    fake->probability = profile_probability::never ();
++	  if (!edge_gcov_count (out))
++	    out->probability = profile_probability::never ();
++	  if (dump_file)
++	    fprintf (dump_file, "Computed goto edge from %i to %i, count: %"
++		     PRId64 "\n", abnormal->src->index, abnormal->dest->index,
++		     (int64_t) flow);
++	}
++    }
++
+   /* For every edge, calculate its branch probability and add a reg_note
+      to the branch insn to indicate this.  */
+ 
 
