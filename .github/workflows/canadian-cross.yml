@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to download cross compilers from (optional for branch trigger)"
+        description: "Release tag to download cross compilers from (required on a branch, taken from the ref on a tag)"
         required: false
         type: string
       host:
@@ -20,16 +20,23 @@ on:
           - linux-aarch64
           - linux-x86_64
         default: linux-aarch64
+      chunks:
+        description: "Number of runs of canadian-cross-multi.yml to split the target list into"
+        required: false
+        type: string
+        default: "20"
+      targets:
+        description: 'Targets to build (JSON array or space-separated names, empty for all)'
+        required: false
+        type: string
+        default: ""
 
-# explicit grant: org default token is read-only and called workflows cannot elevate
+# starting the chunks needs actions: write; they release by themselves
 permissions:
-  contents: write
+  contents: read
+  actions: write
 
 jobs:
-  # Get all targets using shared workflow
-  get-targets:
-    uses: ./.github/workflows/get-targets.yml
-
   init:
     name: Initialize
     runs-on: ubuntu-24.04
@@ -47,8 +54,10 @@ jobs:
 
       - name: Calculate release platform from host
         id: platform
+        env:
+          HOST_INPUT: ${{ inputs.host }}
         run: |
-          HOST="${{ inputs.host }}"
+          HOST="$HOST_INPUT"
 
           # Extract OS and ARCH from host triplet (e.g., loongarch64-linux-musl -> linux-loongarch64)
           if [[ "$HOST" =~ ^([^-]+)-w64-mingw32$ ]]; then
@@ -72,7 +81,7 @@ jobs:
             HOST_ARCH="${BASH_REMATCH[1]}"
             HOST_OS="${BASH_REMATCH[2]}"
           else
-            HOST_ARCH=$(echo "$HOST" | cut -d'-' -f1)
+            HOST_ARCH=$(echo "$HOST" | cut -d- -f1)
             HOST_OS="linux"
           fi
 
@@ -80,99 +89,46 @@ jobs:
           echo "release_platform=${RELEASE_PLATFORM}" >> $GITHUB_OUTPUT
           echo "Release platform: $RELEASE_PLATFORM"
 
-  # Build jobs - split into 8 chunks to avoid GitHub's 256 job limit
-  build_1:
-    needs: [get-targets, init]
-    if: needs.get-targets.outputs.TARGETS_1 != '[]'
-    uses: ./.github/workflows/canadian-cross-multi.yml
-    with:
-      tag: ${{ needs.init.outputs.tag }}
-      host: ${{ inputs.host }}
-      targets: ${{ needs.get-targets.outputs.TARGETS_1 }}
-      build-platform: ${{ inputs.platform }}
-      release-platform: ${{ needs.init.outputs.release-platform }}
-    secrets: inherit
+  chunks:
+    name: Split the target list
+    runs-on: ubuntu-24.04
+    outputs:
+      chunks: ${{ steps.chunks.outputs.chunks }}
+    steps:
+      - uses: actions/checkout@v4
 
-  build_2:
-    needs: [get-targets, init]
-    if: needs.get-targets.outputs.TARGETS_2 != '[]'
-    uses: ./.github/workflows/canadian-cross-multi.yml
-    with:
-      tag: ${{ needs.init.outputs.tag }}
-      host: ${{ inputs.host }}
-      targets: ${{ needs.get-targets.outputs.TARGETS_2 }}
-      build-platform: ${{ inputs.platform }}
-      release-platform: ${{ needs.init.outputs.release-platform }}
-    secrets: inherit
+      - id: chunks
+        uses: ./.github/actions/list-chunks
+        with:
+          count: ${{ inputs.chunks || '20' }}
+          targets: ${{ inputs.targets || '' }}
 
-  build_3:
-    needs: [get-targets, init]
-    if: needs.get-targets.outputs.TARGETS_3 != '[]'
-    uses: ./.github/workflows/canadian-cross-multi.yml
-    with:
-      tag: ${{ needs.init.outputs.tag }}
-      host: ${{ inputs.host }}
-      targets: ${{ needs.get-targets.outputs.TARGETS_3 }}
-      build-platform: ${{ inputs.platform }}
-      release-platform: ${{ needs.init.outputs.release-platform }}
-    secrets: inherit
+  # one run of canadian-cross-multi.yml per chunk, at most 20; the chunks
+  # queue in its concurrency group, so this run does not hold the jobs of the
+  # release
+  dispatch:
+    name: Start the chunks
+    needs: [init, chunks]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
 
-  build_4:
-    needs: [get-targets, init]
-    if: needs.get-targets.outputs.TARGETS_4 != '[]'
-    uses: ./.github/workflows/canadian-cross-multi.yml
-    with:
-      tag: ${{ needs.init.outputs.tag }}
-      host: ${{ inputs.host }}
-      targets: ${{ needs.get-targets.outputs.TARGETS_4 }}
-      build-platform: ${{ inputs.platform }}
-      release-platform: ${{ needs.init.outputs.release-platform }}
-    secrets: inherit
-
-  build_5:
-    needs: [get-targets, init]
-    if: needs.get-targets.outputs.TARGETS_5 != '[]'
-    uses: ./.github/workflows/canadian-cross-multi.yml
-    with:
-      tag: ${{ needs.init.outputs.tag }}
-      host: ${{ inputs.host }}
-      targets: ${{ needs.get-targets.outputs.TARGETS_5 }}
-      build-platform: ${{ inputs.platform }}
-      release-platform: ${{ needs.init.outputs.release-platform }}
-    secrets: inherit
-
-  build_6:
-    needs: [get-targets, init]
-    if: needs.get-targets.outputs.TARGETS_6 != '[]'
-    uses: ./.github/workflows/canadian-cross-multi.yml
-    with:
-      tag: ${{ needs.init.outputs.tag }}
-      host: ${{ inputs.host }}
-      targets: ${{ needs.get-targets.outputs.TARGETS_6 }}
-      build-platform: ${{ inputs.platform }}
-      release-platform: ${{ needs.init.outputs.release-platform }}
-    secrets: inherit
-
-  build_7:
-    needs: [get-targets, init]
-    if: needs.get-targets.outputs.TARGETS_7 != '[]'
-    uses: ./.github/workflows/canadian-cross-multi.yml
-    with:
-      tag: ${{ needs.init.outputs.tag }}
-      host: ${{ inputs.host }}
-      targets: ${{ needs.get-targets.outputs.TARGETS_7 }}
-      build-platform: ${{ inputs.platform }}
-      release-platform: ${{ needs.init.outputs.release-platform }}
-    secrets: inherit
-
-  build_8:
-    needs: [get-targets, init]
-    if: needs.get-targets.outputs.TARGETS_8 != '[]'
-    uses: ./.github/workflows/canadian-cross-multi.yml
-    with:
-      tag: ${{ needs.init.outputs.tag }}
-      host: ${{ inputs.host }}
-      targets: ${{ needs.get-targets.outputs.TARGETS_8 }}
-      build-platform: ${{ inputs.platform }}
-      release-platform: ${{ needs.init.outputs.release-platform }}
-    secrets: inherit
+      - name: Start one run of canadian-cross-multi.yml per chunk
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHUNKS: ${{ needs.chunks.outputs.chunks }}
+          TAG: ${{ needs.init.outputs.tag }}
+          HOST: ${{ inputs.host }}
+          PLATFORM: ${{ inputs.platform }}
+          RELEASE_PLATFORM: ${{ needs.init.outputs.release-platform }}
+        run: |
+          ./scripts/ci-dispatch.sh dispatch \
+            --repo "${{ github.repository }}" \
+            --ref "${{ github.ref }}" \
+            --workflow canadian-cross-multi.yml \
+            --title "canadian $PLATFORM $HOST chunk" \
+            --chunks "$CHUNKS" \
+            --input "tag=$TAG" \
+            --input "host=$HOST" \
+            --input "build-platform=$PLATFORM" \
+            --input "release-platform=$RELEASE_PLATFORM"

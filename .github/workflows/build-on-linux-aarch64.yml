@@ -2,7 +2,27 @@ name: build-on-linux-aarch64
 
 on:
   workflow_dispatch:
-  workflow_call:
+    inputs:
+      chunks:
+        description: "Number of runs of multi-target.yml to split the target list into"
+        required: false
+        type: string
+        default: "20"
+      targets:
+        description: 'Targets to build (JSON array or space-separated names, empty for all)'
+        required: false
+        type: string
+        default: ""
+      extra-build-flags:
+        description: "Extra flags for build.sh"
+        required: false
+        type: string
+        default: ""
+      resume:
+        description: "Only wait for the cross chunks, then start the native and Canadian builds; set by the run that hands the waiting over"
+        required: false
+        type: boolean
+        default: false
   push:
     tags:
       # Only match version tags like v1.0.0, exclude release tags with suffix like v1.0.0-musl-linux-x86_64
@@ -11,87 +31,96 @@ on:
       - "v[0-9]+.[0-9]+.[0-9]+-beta[0-9]+"
       - "v[0-9]+.[0-9]+.[0-9]+-alpha[0-9]+"
 
-# explicit grant: org default token is read-only and called workflows cannot elevate
+# A run that hands the waiting for the cross chunks over starts its successor,
+# which waits here until the first one has ended.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_name }}
+  queue: max
+
+# starting the chunks needs actions: write; they release by themselves
 permissions:
-  contents: write
+  contents: read
   actions: write
 
+env:
+  DEFAULT_HOSTS: "x86_64-w64-mingw32 x86_64-linux-musl loongarch64-linux-musl s390x-linux-musl powerpc64-linux-musl powerpc64le-linux-musl mips64-linux-musl mips64el-linux-musl riscv64-linux-musl"
+
 jobs:
-  init:
-    uses: ./.github/workflows/get-targets.yml
+  chunks:
+    name: Split the target list
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.resume != true }}
+    runs-on: ubuntu-24.04
+    outputs:
+      chunks: ${{ steps.chunks.outputs.chunks }}
+    steps:
+      - uses: actions/checkout@v4
 
-  # Build cross compilers - split into 8 chunks to avoid GitHub's 256 job limit
-  build_1:
-    needs: init
-    uses: ./.github/workflows/multi-target.yml
-    with:
-      targets: ${{ needs.init.outputs.TARGETS_1 }}
-      platform: linux-aarch64
+      - id: chunks
+        uses: ./.github/actions/list-chunks
+        with:
+          count: ${{ inputs.chunks || '20' }}
+          targets: ${{ inputs.targets || '' }}
 
-  build_2:
-    needs: init
-    uses: ./.github/workflows/multi-target.yml
-    with:
-      targets: ${{ needs.init.outputs.TARGETS_2 }}
-      platform: linux-aarch64
+  # one run of multi-target.yml per chunk, at most 20; the chunks queue in
+  # its concurrency group, so this run does not hold the jobs of the release
+  dispatch:
+    name: Start the chunks
+    needs: chunks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
 
-  build_3:
-    needs: init
-    uses: ./.github/workflows/multi-target.yml
-    with:
-      targets: ${{ needs.init.outputs.TARGETS_3 }}
-      platform: linux-aarch64
+      - name: Start one run of multi-target.yml per chunk
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHUNKS: ${{ needs.chunks.outputs.chunks }}
+          EXTRA_BUILD_FLAGS: ${{ inputs.extra-build-flags }}
+        run: |
+          EXTRA=()
+          if [ -n "$EXTRA_BUILD_FLAGS" ]; then
+            EXTRA=(--input "extra-build-flags=$EXTRA_BUILD_FLAGS")
+          fi
+          ./scripts/ci-dispatch.sh dispatch \
+            --repo "${{ github.repository }}" \
+            --ref "${{ github.ref }}" \
+            --workflow multi-target.yml \
+            --title "linux-aarch64 chunk" \
+            --chunks "$CHUNKS" \
+            --input "platform=linux-aarch64" \
+            "${EXTRA[@]}"
 
-  build_4:
-    needs: init
-    uses: ./.github/workflows/multi-target.yml
-    with:
-      targets: ${{ needs.init.outputs.TARGETS_4 }}
-      platform: linux-aarch64
+  # The native and Canadian builds take their cross compilers from the release
+  # of the cross chunks, so they start when no chunk is left. A job ends after
+  # six hours; the script starts the successor run before that.
+  after-cross:
+    name: Dispatch native and Canadian builds
+    needs: [chunks, dispatch]
+    # A chunk that did not start is not waited for: the dispatch job has to be
+    # run again first. A chunk that fails while building does not hold this up;
+    # missing assets can be refilled later.
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') && needs.dispatch.result != 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    steps:
+      - uses: actions/checkout@v4
 
-  build_5:
-    needs: init
-    uses: ./.github/workflows/multi-target.yml
-    with:
-      targets: ${{ needs.init.outputs.TARGETS_5 }}
-      platform: linux-aarch64
-
-  build_6:
-    needs: init
-    uses: ./.github/workflows/multi-target.yml
-    with:
-      targets: ${{ needs.init.outputs.TARGETS_6 }}
-      platform: linux-aarch64
-
-  build_7:
-    needs: init
-    uses: ./.github/workflows/multi-target.yml
-    with:
-      targets: ${{ needs.init.outputs.TARGETS_7 }}
-      platform: linux-aarch64
-
-  build_8:
-    needs: init
-    uses: ./.github/workflows/multi-target.yml
-    with:
-      targets: ${{ needs.init.outputs.TARGETS_8 }}
-      platform: linux-aarch64
-
-  # Dispatch Native builds after all cross builds complete
-  native:
-    needs: [build_1, build_2, build_3, build_4, build_5, build_6, build_7, build_8]
-    # run even if some chunks failed; missing assets can be refilled later
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
-    uses: ./.github/workflows/dispatch-native.yml
-    with:
-      tag: ${{ github.ref_name }}
-      platform: linux-aarch64
-
-  # Dispatch Canadian Cross builds after all cross builds complete
-  canadian-cross:
-    needs: [build_1, build_2, build_3, build_4, build_5, build_6, build_7, build_8]
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
-    uses: ./.github/workflows/dispatch-canadian-cross.yml
-    with:
-      tag: ${{ github.ref_name }}
-      platform: linux-aarch64
+      - name: Wait for the cross chunks, then start the native and Canadian builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          THEN="[]"
+          for HOST in $DEFAULT_HOSTS; do
+            THEN=$(jq -cn --argjson next "$THEN" --arg host "$HOST" --arg tag "$TAG" \
+              '$next + [{workflow: "canadian-cross.yml", inputs: {tag: $tag, host: $host, platform: "linux-aarch64"}}]')
+          done
+          THEN=$(jq -cn --argjson next "$THEN" --arg tag "$TAG" \
+            '$next + [{workflow: "native.yml", inputs: {tag: $tag, platform: "linux-aarch64"}}]')
+          ./scripts/ci-dispatch.sh wait \
+            --repo "${{ github.repository }}" \
+            --ref "${{ github.ref }}" \
+            --workflow multi-target.yml \
+            --title "linux-aarch64 chunk" \
+            --then "$THEN" \
+            --self build-on-linux-aarch64.yml \
+            --self-input "resume=true"

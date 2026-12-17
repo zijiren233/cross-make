@@ -1,8 +1,14 @@
 name: Canadian Cross Multi Target
+run-name: ${{ inputs.name }}
 
 on:
   workflow_dispatch:
     inputs:
+      name:
+        description: "Run name, e.g. chunk 3/20"
+        required: false
+        type: string
+        default: ""
       tag:
         description: "Release tag to download cross compilers from"
         required: false
@@ -28,6 +34,11 @@ on:
         type: string
   workflow_call:
     inputs:
+      name:
+        description: "Run name, e.g. chunk 3/20"
+        required: false
+        type: string
+        default: ""
       tag:
         description: "Release tag to download cross compilers from"
         required: false
@@ -48,6 +59,14 @@ on:
         description: "Release platform"
         required: true
         type: string
+
+# One run at a time per build platform, host and ref; the other chunks of a
+# release wait here. queue: max keeps up to 100 waiting runs instead of
+# replacing the pending one. The host is part of the group: the nine hosts of
+# a release would otherwise share one queue with 180 runs.
+concurrency:
+  group: canadian-cross-multi-${{ inputs.build-platform }}-${{ inputs.host }}-${{ github.ref_name }}
+  queue: max
 
 # explicit grant: org default token is read-only and called workflows cannot elevate
 permissions:

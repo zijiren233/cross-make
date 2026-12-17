@@ -763,6 +763,7 @@ They are built as host dependencies of the clang toolchain; zstd is also used by
 | Clang toolchain build | `litecross/Makefile.clang` | |
 | Symlink-safe wrapper around `patch` | `cowpatch.sh` | for the kernel sources |
 | Build, test and release of one target | `.github/workflows/single-target.yml` | |
+| Splitting a release into chunks and starting them as runs | `scripts/ci-dispatch.sh`, `.github/actions/list-chunks`, `multi-target.yml`, `native-multi.yml`, `canadian-cross-multi.yml` | |
 
 `CONFIG_SUB_REV` lives in the Makefile and again as a fixed value in `scripts/build.sh`.
 
@@ -822,7 +823,7 @@ glibc, musl and mingw-w64 are built from source. The BSD targets use the system 
 
 ### 7.6 CI
 
-`single-target.yml` builds, tests and releases one target; the clang chain uses it for every run. The `build-on-*.yml` workflows split the GCC target list through `get-targets.yml` into chunks that `multi-target.yml` builds; `native*.yml` and `canadian-cross*.yml` run after them. The full matrix of about 620 target IDs is built only there. The two latter download the cross toolchains that the run has just released (`<target>-cross.tgz`, `<host>-cross.tgz`), put them first in `PATH` and build the default GCC version of the tree with `-K`.
+`single-target.yml` builds, tests and releases one target; the clang chain uses it for every run. A release fans out in runs of whole chunks. The `build-on-*.yml` workflows split the target list of `scripts/targets.yaml` into at most 20 chunks and start one run of `multi-target.yml` per chunk; `native.yml` and `canadian-cross.yml` do the same with `native-multi.yml` and `canadian-cross-multi.yml` once the cross chunks of `linux-aarch64` have ended. A chunk run calls `single-target.yml` for each of its targets, about 31, which keeps it far from the 256 jobs a run may have. The full matrix of about 620 target IDs is built only there. The last two download the cross toolchains that the release has just published (`<target>-cross.tgz`, `<host>-cross.tgz`), put them first in `PATH` and build the default GCC version of the tree with `-K`.
 
 Linux jobs run `build.sh -LDPl -a -S ... -R ... -o ... -T <id>` inside an Alpine container; macOS jobs add `-c gcc-16 -x g++-16`. `-L`, `-D` and `-P` only shape the log, and `-a` creates the release archive.
 
@@ -832,6 +833,10 @@ What the workflows require:
 - A dispatch with `target=clang` ran in GCC mode until the workflow passed `-e clang` itself.
 - macOS jobs create case-sensitive volumes for the work and source directories.
 - Workflows that start other workflows need `permissions: actions: write`, and uploads need `contents: write`.
+- A workflow can be started with `gh workflow run` only when its file is on the default branch of the repository; the run then takes the file from the ref it is started at.
+- A chunk run waits in the concurrency group of its workflow: one run at a time per platform, host and ref. `queue: max` keeps up to 100 runs waiting and drops what comes beyond. A release puts 20 chunks into a group, the Canadian chunks of the nine hosts into nine, and `scripts/ci-dispatch.sh dispatch` refuses to start chunks that would take a group past 100.
+- `ci-dispatch.sh dispatch` starts every chunk once. A run of the chunk that is queued or running is left alone, a successful one counts as done, and a failed one gets its failed jobs re-run, so the dispatch job of a release can be re-run.
+- A job ends after six hours. `after-cross` of `build-on-linux-aarch64.yml` waits for the cross chunks and, near its end, starts the workflow again with `resume=true` to go on waiting. It runs when the dispatch job has started every chunk; a chunk that could not be started is started by running that job again.
 - Release assets are limited to 2 GiB each; `release.yml` splits larger files. The `debug-run-id` input of `single-target.yml` reuses the artifact of an earlier run instead of rebuilding.
 
 ## 8. Troubleshooting

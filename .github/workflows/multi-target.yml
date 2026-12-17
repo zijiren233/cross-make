@@ -1,8 +1,14 @@
 name: Multi Target Build
+run-name: ${{ inputs.name }}
 
 on:
   workflow_dispatch:
     inputs:
+      name:
+        description: "Run name, e.g. chunk 3/20"
+        required: false
+        type: string
+        default: ""
       targets:
         description: 'JSON array of targets (e.g. ["aarch64-linux-musl", "x86_64-linux-musl"])'
         required: true
@@ -27,6 +33,11 @@ on:
         default: ""
   workflow_call:
     inputs:
+      name:
+        description: "Run name, e.g. chunk 3/20"
+        required: false
+        type: string
+        default: ""
       targets:
         description: "JSON array of targets to build"
         required: true
@@ -40,6 +51,13 @@ on:
         required: false
         type: string
         default: ""
+
+# One run at a time per platform and ref; the other chunks of a release wait
+# here. queue: max keeps up to 100 waiting runs instead of replacing the
+# pending one, and a release starts 20 chunks.
+concurrency:
+  group: multi-target-${{ inputs.platform }}-${{ github.ref_name }}
+  queue: max
 
 # explicit grant: org default token is read-only and called workflows cannot elevate
 permissions:
