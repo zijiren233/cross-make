@@ -696,7 +696,11 @@ A new GCC version gets the patch directory of the nearest version. What differs 
 
 A new version: section 3.6. Keep `i386-fix-rtld_hidden_def-without-HAVE_GCC_IFUNC.diff` on every version from 2.38 on.
 
-glibc 2.17 and 2.27 to 2.40 carry `z-CVE-2026-136270-intl-output-charset-at-secure.patch` and `z-CVE-2026-146838-localedata-cp1255-mb-cur-max.patch`, backports of two fixes that the release branches of 2.27 to 2.40 have not taken, in a tree that has no release branch for 2.17. Those branches still get the occasional fix, so compare their heads before each audit. The four maintained branches, 2.41 to 2.44, took the official fixes while the audit of 2026-12 was under way, right after it had written backports for them; their trackers carry the fixes, so the files of those directories were deleted. A release branch that gets one of them makes its tracker fail with `Reversed (or previously applied)`; delete the file of that version then.
+glibc 2.17 and 2.27 to 2.33 carry `z-CVE-2026-136270-intl-output-charset-at-secure.patch` and `z-CVE-2026-146838-localedata-cp1255-mb-cur-max.patch`, backports of two fixes that the frozen branches of 2.27 to 2.33 have not taken, in a tree that has no release branch for 2.17. The same directories keep the other backports of the earlier audits, among them CVE-2026-4046, CVE-2026-5435, CVE-2026-5450, CVE-2026-5928, CVE-2026-6238 and CVE-2026-84243.
+
+The release branches from 2.34 on take their fixes in batches. Between 2026-12-14 and 2026-12-16 each of them took the eight CVE fixes of the paragraph above and CVE-2026-145112 (35 commits on 2.34 to 2.40, 9 to 11 on 2.41 to 2.44); the branches of 2.37 to 2.40 took CVE-2026-19499 as well. A tracker that carries a fix makes its standalone backport redundant: after a refresh, apply-test every `z-CVE-*` file of the directory on the tree that carries the tracker. One that reverses is carried. One that fails on a hunk can be carried too, when the branch took a later form of the fix (2.35 did for CVE-2026-4046): build the tree with and without the file and compare the files it touches. On 2026-12-18 the standalone files of 2.34 to 2.40 were deleted that way.
+
+CVEs that stay open on 2.17 and 2.27 to 2.33 on purpose, with the score of NVD: CVE-2026-145112 (double free in `re_copy_regs` after an allocation failure, 3.7), CVE-2026-100290 (double free in `regcomp` and `regexec` after an allocation failure, 3.7), CVE-2026-115819 (one byte past the end of a buffer in the wide `scanf` with `%s`, 4.8), and CVE-2026-121757, CVE-2026-121758 and CVE-2026-124024 (reads past the input of iconv converters, 5.9 each). The branches from 2.34 on have them through their trackers. CVE-2026-148716 (3.1) needs `RES_NOAAAA`, which exists from 2.36 on. CVE-2026-146837 has no fix.
 
 ### 6.5 binutils
 
@@ -723,6 +727,8 @@ A bump touches the hash files of all twelve sets, `NETBSD_VER` in the Makefile, 
 ### 6.10 Linux
 
 `LINUX_VER` names a kernel release whose headers are installed. The patch directory is `patches/linux-<version>/`.
+
+A pass moves the default series. The other series the tree carries, from 4.19 to 6.15, stay at their versions: no target pins `LINUX_VER`, a user picks them through the environment for their own reasons, and each would need its own hash file, patch directory and build to move.
 
 ### 6.11 mingw-w64
 
@@ -835,7 +841,7 @@ What the workflows require:
 - Workflows that start other workflows need `permissions: actions: write`, and uploads need `contents: write`.
 - A workflow can be started with `gh workflow run` only when its file is on the default branch of the repository; the run then takes the file from the ref it is started at.
 - A chunk run waits in the concurrency group of its workflow: one run at a time per platform, host and ref. `queue: max` keeps up to 100 runs waiting and drops what comes beyond. A release puts 20 chunks into a group, the Canadian chunks of the nine hosts into nine, and `scripts/ci-dispatch.sh dispatch` refuses to start chunks that would take a group past 100.
-- `ci-dispatch.sh dispatch` starts every chunk once. A run of the chunk that is queued or running is left alone, a successful one counts as done, and a failed one gets its failed jobs re-run, so the dispatch job of a release can be re-run.
+- `ci-dispatch.sh dispatch` starts every chunk once. A run of the chunk that is queued or running is left alone, a successful one counts as done, and a failed one gets its failed jobs re-run, so the dispatch job of a release can be re-run. A chunk that cannot be started is tried five times, about 20 seconds apart: the dispatch jobs of a release start their chunks at the same time, and the API answers a secondary rate limit with a minute to wait.
 - A job ends after six hours. `after-cross` of `build-on-linux-aarch64.yml` waits for the cross chunks and, near its end, starts the workflow again with `resume=true` to go on waiting. It runs when the dispatch job has started every chunk; a chunk that could not be started is started by running that job again.
 - Release assets are limited to 2 GiB each; `release.yml` splits larger files. The `debug-run-id` input of `single-target.yml` reuses the artifact of an earlier run instead of rebuilding.
 
@@ -878,6 +884,8 @@ Each entry is a symptom, its cause, and what to do.
 **A toolchain built on macOS fails on an older macOS release.** `vtool -show-build` shows a `minos` above the version of that machine. `MACOSX_DEPLOYMENT_TARGET` was not set.
 
 **A standalone patch fails with `Reversed (or previously applied) detected` after a tracker or an aggregate was refreshed.** It carries the same change now. Delete the standalone file.
+
+**The GCC tracker comes out unchanged although the branch moved.** With `GCC_GIT`, `scripts/update-gcc-patches.sh` reads the local branch `releases/gcc-<N>` of the clone, and a fetch that moves only the remote-tracking branch leaves it behind. Move the local branch to the fetched head (`git update-ref refs/heads/releases/gcc-<N> <head>`), run the script again and compare the number of commits it reports. The count and the head in the first comment line of the file tell which state a tracker is.
 
 **`patch unexpectedly ends in middle of line`, or the first hunk of a patch fails while the rest applies.** Two files were glued together. The lint of section 3.10 finds both causes.
 
