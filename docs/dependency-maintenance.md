@@ -746,6 +746,8 @@ It belongs to the clang toolchain (`build.sh -e clang`, `sources.sh -T clang`). 
 
 They are built as host dependencies of the clang toolchain; zstd is also used by GCC. `ZLIB_SITE` is the GitHub release page, because `zlib.net` dropped the old tarballs, and the download rule reads the version from the archive name. The CMake of libxml2 prints `2.9.13` during the build; that is a fallback string.
 
+The `configure` of libxml2 stops with `pkg-config not found` when the host has none, whatever `--with-zlib` says; the check is unconditional in 2.15. The containers of `single-target.yml` and `clang-toolchain.yml` install `pkgconf` for the clang build, and the macOS runners carry it in their image.
+
 ### 6.14 The macOS host
 
 `scripts/build.sh` exports `MACOSX_DEPLOYMENT_TARGET` with a default of 11.0. Without it the host compiler's default wins, and that follows the machine: a clang built on a current macOS had `minos 27.0`. Such a binary still starts on older releases, but the symbols it linked from the newer SDK may be missing there.
@@ -938,5 +940,7 @@ Each entry is a symptom, its cause, and what to do.
 **`'…' was not declared in this scope` while building GCC from a tracker of selected commits.** A selected commit needs one that the selection left out, and every section applied cleanly. The GCC tracker carries the whole delta of the tracked directories for that reason (section 3.3).
 
 **A `git` command on a partial clone takes forever.** Each missing object is fetched. Set `GIT_NO_LAZY_FETCH=1` for existence checks. A shallow clone makes `git log --since` and `merge-base --is-ancestor` say "not on branch" for commits that are on the branch; deepen before asking.
+
+**`configure: error: pkg-config not found` under `obj_libxml2/.lc_configured` of a clang build in a container.** The image has no pkg-config, which the configure of libxml2 requires (section 6.13); the workflows add `pkgconf` to `apk add`. A tag that was pushed without the fix is built from a ref that has it: `gh workflow run build-on-clang.yml --ref <branch> -f tag=<tag> -f platforms="<platforms>"` releases into the platform releases of the tag.
 
 **Downloaded archives are untrusted input.** Unpack each one into a new, empty directory; keep scripts elsewhere and pass the path as an argument. Run Python that reads them with `-I`.

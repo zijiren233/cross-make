@@ -243,7 +243,8 @@ jobs:
                 yq \
                 findutils \
                 cmake \
-                ninja && \
+                ninja \
+                pkgconf && \
               apk add --no-cache vmtouch --repository=https://dl-cdn.alpinelinux.org/alpine/edge/testing && \
               vmtouch -l -h -f -d /usr/bin/g++ /usr/libexec/gcc /usr/lib/gcc && \
               rsync -a --exclude=sources --exclude=work /src/ /work/ && \

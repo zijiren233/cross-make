@@ -314,9 +314,10 @@ jobs:
           EXTRA_FLAGS=""
           if [ "${{ inputs.target }}" = "clang" ]; then
             # LLVM build dirs exceed the tmpfs budget, and the clang build
-            # needs cmake/ninja in the container
+            # needs cmake/ninja in the container; the configure of libxml2
+            # stops without a pkg-config on the host
             WORK_OPTS="--volume ${PWD}/work:/work"
-            APK_EXTRA="cmake ninja"
+            APK_EXTRA="cmake ninja pkgconf"
             EXTRA_FLAGS="-e clang"
             if [ -n "${{ needs.setup.outputs.clang-host }}" ]; then
               EXTRA_FLAGS="${EXTRA_FLAGS} -H ${{ needs.setup.outputs.clang-host }}"
