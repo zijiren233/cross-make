@@ -11,7 +11,7 @@ defaults:
   MPFR_VER: "4.2.2"
   ISL_VER: "0.28"
   ZSTD_VER: "1.6.0"
-  LINUX_VER: "6.12.121"
+  LINUX_VER: "6.12.122"
   MUSL_VER: "1.2.6"
   GLIBC_VER: "2.42"
   MINGW_VER: "v14.0.0"
