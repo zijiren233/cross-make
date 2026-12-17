@@ -162,10 +162,10 @@ index 6bef57ece9..be51154bae 100644
  	-rm -f $(addprefix $(common-objpfx),$(common-generated))
  	-rm -f $(gen-as-const-headers:%.sym=$(common-objpfx)%.h)
 diff --git a/NEWS b/NEWS
-index ee28fadf49..16c0330c78 100644
+index ee28fadf49..efbed8e1b8 100644
 --- a/NEWS
 +++ b/NEWS
-@@ -5,6 +5,110 @@ See the end for copying conditions.
+@@ -5,6 +5,122 @@ See the end for copying conditions.
  Please send GNU C library bug reports via <https://sourceware.org/bugzilla/>
  using `glibc' in the "product" field.
  
@@ -257,6 +257,9 @@ index ee28fadf49..16c0330c78 100644
 +  [34940] math: Bug in SVE log1pf special case
 +  [34946] math: AArch64: libmvec archive member collisions break
 +    incremental builds
++  [34949] regex: check_matching() returns reg_errcode_t as a match
++    position on allocation failure with backreference patterns, causing
++    NULL/uninitialized deref in check_halt_state_context (SIGSEGV)
 +  [34966] dynamic-link: Static dlopen fail in elf/tst-ptrguard-static-
 +    dlopen
 +  [34989] stdio: stdio: Wide scanf %s and %[ write an extra null byte
@@ -272,6 +275,15 @@ index ee28fadf49..16c0330c78 100644
 +  [35054] nptl: sem_open enables cancelation
 +  [35092] localedata: wcrtomb() in CP1255 and CP1258 locales writes 2
 +    bytes, exceeding MB_CUR_MAX==1
++  [35136] regex: double free after partial realloc failure in
++    re_copy_regs (CVE-2026-145112)
++  [35140] network: Potential buffer overread with crafted DNS response
++    and RES_NOAAAA (CVE-2026-148716)
++  [35141] math: AArch64 AdvSIMD powf and powrf use inconsistent tie
++    rounding
++  [35142] math: AArch64 AdvSIMD pow and powr use inconsistent tie
++    rounding
++  [35149] network: Reachable assert after res_nsend in RES_NOAAAA mode
 +
  Version 2.44
  
@@ -293,7 +305,7 @@ index 71495028fb..cfdbb459c8 100644
  endif
  
 diff --git a/SHARED-FILES b/SHARED-FILES
-index cf2a19c015..8b0b031a1c 100644
+index cf2a19c015..958572e597 100644
 --- a/SHARED-FILES
 +++ b/SHARED-FILES
 @@ -268,9 +268,9 @@ core-math:
@@ -356,6 +368,30 @@ index cf2a19c015..8b0b031a1c 100644
    sysdeps/aarch64/fpu/sve/sv_log1p_inline.h
    # math/aarch64/sve/sv_log1pf_inline.h, revision a386525
    sysdeps/aarch64/fpu/sve/sv_log1pf_inline.h
+@@ -728,7 +728,7 @@ arm-optimized-routines:
+   sysdeps/aarch64/fpu/advsimd/log2p1f.c
+   # math/aarch64/advsimd/logf.c, revision 1b15b12
+   sysdeps/aarch64/fpu/advsimd/logf.c
+-  # math/aarch64/advsimd/finite_pow.h, revision 30da949
++  # math/aarch64/advsimd/la/finite_pow.h, revision 38aede5
+   sysdeps/aarch64/fpu/advsimd/finite_pow.h
+   # math/pow_common.h, revision 30da949
+   sysdeps/aarch64/fpu/pow_common.h
+@@ -784,11 +784,11 @@ arm-optimized-routines:
+   sysdeps/aarch64/fpu/advsimd/v_log1p_inline.h
+   # math/aarch64/advsimd/v_log1pf_inline.h, revision 0a6ab6d
+   sysdeps/aarch64/fpu/advsimd/v_log1pf_inline.h
+-  # math/aarch64/advsimd/v_pow_inline.h, revision efde0c7
++  # math/aarch64/advsimd/la/v_pow_inline.h, revision 38aede5
+   sysdeps/aarch64/fpu/advsimd/v_pow_inline.h
+-  # math/aarch64/advsimd/v_powf_inline.h, revision 5b06a16
++  # math/aarch64/advsimd/la/v_powf_inline.h, revision a628d9f
+   sysdeps/aarch64/fpu/advsimd/v_powf_inline.h
+-  # math/aarch64/advsimd/v_powrf_inline.h, revision 30da949
++  # math/aarch64/advsimd/la/v_powrf_inline.h, revision a628d9f
+   sysdeps/aarch64/fpu/advsimd/v_powrf_inline.h
+   # math/aarch64/advsimd/v_poly_f32.h, revision 0a6ab6d
+   sysdeps/aarch64/fpu/advsimd/poly_advsimd_f32.h
 diff --git a/advisories/GLIBC-SA-2023-0001 b/advisories/GLIBC-SA-2023-0001
 deleted file mode 100644
 index 3d19c91b6a..0000000000
@@ -5489,7 +5525,7 @@ index 5b48e53300..47be479e97 100644
  tests-2.0 += \
    test-matherr-2 \
 diff --git a/math/auto-libm-test-in b/math/auto-libm-test-in
-index ca670768a2..cd08fa5a2e 100644
+index ca670768a2..2b0cc09614 100644
 --- a/math/auto-libm-test-in
 +++ b/math/auto-libm-test-in
 @@ -5806,6 +5806,12 @@ erfc 0x1.a8f7bfbd15495p+4
@@ -5505,7 +5541,33 @@ index ca670768a2..cd08fa5a2e 100644
  exp 0
  exp -0
  exp 1
-@@ -9661,6 +9667,14 @@ sinh 0x2.c5d37700c6bb03a6c24b6c9b494cp+12
+@@ -8457,6 +8463,12 @@ pow -0x1.7ac7cp+5 23
+ # BZ #33411 and BZ #33563.
+ pow 0x1p+16384 1.0
+ 
++# BZ #35141
++pow 2 0x1p-6
++
++# BZ #35142
++pow 2 0x1p-9
++
+ pown 0 0
+ pown 0 -0
+ pown -0 0
+@@ -9141,6 +9153,12 @@ powr 0xd.73035p-4 -0x1.47bb8p+8
+ powr 0x1.059c76p+0 0x1.ff80bep+11
+ powr 0x1.7ac7cp+5 23
+ 
++# BZ #35141
++powr 2 0x1p-6
++
++# BZ #35142
++powr 2 0x1p-9
++
+ rootn 0 1
+ rootn 0 2
+ rootn 0 3
+@@ -9661,6 +9679,14 @@ sinh 0x2.c5d37700c6bb03a6c24b6c9b494cp+12
  sinh 0x2.c5d37700c6bb03a6c24b6c9b494ep+12
  # the next value generates larger error bounds on x86_64 (binary64)
  sinh -0x1.633c62890fa14p+9
@@ -5873,6 +5935,122 @@ index c9572194fd..f5446560a6 100644
 += erfc tonearest ibm128 0x1.9db1bb14cd932p+4 : 0x4.000000ffff4882b5afc53be1ap-972 : inexact-ok underflow errno-erange-ok
 += erfc towardzero ibm128 0x1.9db1bb14cd932p+4 : 0x4.000000ffff4882b5afc53be1ap-972 : inexact-ok underflow errno-erange-ok
 += erfc upward ibm128 0x1.9db1bb14cd932p+4 : 0x4.000000ffff4882b5afc53be1a4p-972 : inexact-ok underflow errno-erange-ok
+diff --git a/math/auto-libm-test-out-pow b/math/auto-libm-test-out-pow
+index 3e4ddac65b..3fc60f24bf 100644
+--- a/math/auto-libm-test-out-pow
++++ b/math/auto-libm-test-out-pow
+@@ -44290,3 +44290,53 @@ pow 0x1p+16384 1.0
+ = pow tonearest ibm128 0xf.ffffffffffffbffffffffffffcp+1020 0x1p+0 : 0xf.ffffffffffffbffffffffffffcp+1020 : inexact-ok
+ = pow towardzero ibm128 0xf.ffffffffffffbffffffffffffcp+1020 0x1p+0 : 0xf.ffffffffffffbffffffffffffcp+1020 : inexact-ok
+ = pow upward ibm128 0xf.ffffffffffffbffffffffffffcp+1020 0x1p+0 : 0xf.ffffffffffffbffffffffffffcp+1020 : inexact-ok
++pow 2 0x1p-6
++= pow downward binary32 0x2p+0 0x4p-8 : 0x1.02c9a2p+0 : inexact-ok
++= pow tonearest binary32 0x2p+0 0x4p-8 : 0x1.02c9a4p+0 : inexact-ok
++= pow towardzero binary32 0x2p+0 0x4p-8 : 0x1.02c9a2p+0 : inexact-ok
++= pow upward binary32 0x2p+0 0x4p-8 : 0x1.02c9a4p+0 : inexact-ok
++= pow downward binary64 0x2p+0 0x4p-8 : 0x1.02c9a3e77806p+0 : inexact-ok
++= pow tonearest binary64 0x2p+0 0x4p-8 : 0x1.02c9a3e778061p+0 : inexact-ok
++= pow towardzero binary64 0x2p+0 0x4p-8 : 0x1.02c9a3e77806p+0 : inexact-ok
++= pow upward binary64 0x2p+0 0x4p-8 : 0x1.02c9a3e778061p+0 : inexact-ok
++= pow downward intel96 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6p+0 : inexact-ok
++= pow tonearest intel96 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6p+0 : inexact-ok
++= pow towardzero intel96 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6p+0 : inexact-ok
++= pow upward intel96 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee8p+0 : inexact-ok
++= pow downward m68k96 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6p+0 : inexact-ok
++= pow tonearest m68k96 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6p+0 : inexact-ok
++= pow towardzero m68k96 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6p+0 : inexact-ok
++= pow upward m68k96 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee8p+0 : inexact-ok
++= pow downward binary128 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6f7caca4f7a29p+0 : inexact-ok
++= pow tonearest binary128 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6f7caca4f7a2ap+0 : inexact-ok
++= pow towardzero binary128 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6f7caca4f7a29p+0 : inexact-ok
++= pow upward binary128 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6f7caca4f7a2ap+0 : inexact-ok
++= pow downward ibm128 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6f7caca4f7ap+0 : inexact-ok
++= pow tonearest ibm128 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6f7caca4f7ap+0 : inexact-ok
++= pow towardzero ibm128 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6f7caca4f7ap+0 : inexact-ok
++= pow upward ibm128 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6f7caca4f7a8p+0 : inexact-ok
++pow 2 0x1p-9
++= pow downward binary32 0x2p+0 0x8p-12 : 0x1.0058c8p+0 : inexact-ok
++= pow tonearest binary32 0x2p+0 0x8p-12 : 0x1.0058c8p+0 : inexact-ok
++= pow towardzero binary32 0x2p+0 0x8p-12 : 0x1.0058c8p+0 : inexact-ok
++= pow upward binary32 0x2p+0 0x8p-12 : 0x1.0058cap+0 : inexact-ok
++= pow downward binary64 0x2p+0 0x8p-12 : 0x1.0058c86da1c09p+0 : inexact-ok
++= pow tonearest binary64 0x2p+0 0x8p-12 : 0x1.0058c86da1c0ap+0 : inexact-ok
++= pow towardzero binary64 0x2p+0 0x8p-12 : 0x1.0058c86da1c09p+0 : inexact-ok
++= pow upward binary64 0x2p+0 0x8p-12 : 0x1.0058c86da1c0ap+0 : inexact-ok
++= pow downward intel96 0x2p+0 0x8p-12 : 0x1.0058c86da1c09eap+0 : inexact-ok
++= pow tonearest intel96 0x2p+0 0x8p-12 : 0x1.0058c86da1c09ea2p+0 : inexact-ok
++= pow towardzero intel96 0x2p+0 0x8p-12 : 0x1.0058c86da1c09eap+0 : inexact-ok
++= pow upward intel96 0x2p+0 0x8p-12 : 0x1.0058c86da1c09ea2p+0 : inexact-ok
++= pow downward m68k96 0x2p+0 0x8p-12 : 0x1.0058c86da1c09eap+0 : inexact-ok
++= pow tonearest m68k96 0x2p+0 0x8p-12 : 0x1.0058c86da1c09ea2p+0 : inexact-ok
++= pow towardzero m68k96 0x2p+0 0x8p-12 : 0x1.0058c86da1c09eap+0 : inexact-ok
++= pow upward m68k96 0x2p+0 0x8p-12 : 0x1.0058c86da1c09ea2p+0 : inexact-ok
++= pow downward binary128 0x2p+0 0x8p-12 : 0x1.0058c86da1c09ea1ff19d294cf2fp+0 : inexact-ok
++= pow tonearest binary128 0x2p+0 0x8p-12 : 0x1.0058c86da1c09ea1ff19d294cf2fp+0 : inexact-ok
++= pow towardzero binary128 0x2p+0 0x8p-12 : 0x1.0058c86da1c09ea1ff19d294cf2fp+0 : inexact-ok
++= pow upward binary128 0x2p+0 0x8p-12 : 0x1.0058c86da1c09ea1ff19d294cf3p+0 : inexact-ok
++= pow downward ibm128 0x2p+0 0x8p-12 : 0x1.0058c86da1c09ea1ff19d294cfp+0 : inexact-ok
++= pow tonearest ibm128 0x2p+0 0x8p-12 : 0x1.0058c86da1c09ea1ff19d294cfp+0 : inexact-ok
++= pow towardzero ibm128 0x2p+0 0x8p-12 : 0x1.0058c86da1c09ea1ff19d294cfp+0 : inexact-ok
++= pow upward ibm128 0x2p+0 0x8p-12 : 0x1.0058c86da1c09ea1ff19d294cf8p+0 : inexact-ok
+diff --git a/math/auto-libm-test-out-powr b/math/auto-libm-test-out-powr
+index e0112aa05b..2dc61cc703 100644
+--- a/math/auto-libm-test-out-powr
++++ b/math/auto-libm-test-out-powr
+@@ -17773,3 +17773,53 @@ powr 0x1.7ac7cp+5 23
+ = powr tonearest ibm128 0x2.f58f8p+4 0x1.7p+4 : 0xf.fffff29cf02eeec4a7cde7b5a4p+124 : inexact-ok
+ = powr towardzero ibm128 0x2.f58f8p+4 0x1.7p+4 : 0xf.fffff29cf02eeec4a7cde7b5ap+124 : inexact-ok
+ = powr upward ibm128 0x2.f58f8p+4 0x1.7p+4 : 0xf.fffff29cf02eeec4a7cde7b5a4p+124 : inexact-ok
++powr 2 0x1p-6
++= powr downward binary32 0x2p+0 0x4p-8 : 0x1.02c9a2p+0 : inexact-ok
++= powr tonearest binary32 0x2p+0 0x4p-8 : 0x1.02c9a4p+0 : inexact-ok
++= powr towardzero binary32 0x2p+0 0x4p-8 : 0x1.02c9a2p+0 : inexact-ok
++= powr upward binary32 0x2p+0 0x4p-8 : 0x1.02c9a4p+0 : inexact-ok
++= powr downward binary64 0x2p+0 0x4p-8 : 0x1.02c9a3e77806p+0 : inexact-ok
++= powr tonearest binary64 0x2p+0 0x4p-8 : 0x1.02c9a3e778061p+0 : inexact-ok
++= powr towardzero binary64 0x2p+0 0x4p-8 : 0x1.02c9a3e77806p+0 : inexact-ok
++= powr upward binary64 0x2p+0 0x4p-8 : 0x1.02c9a3e778061p+0 : inexact-ok
++= powr downward intel96 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6p+0 : inexact-ok
++= powr tonearest intel96 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6p+0 : inexact-ok
++= powr towardzero intel96 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6p+0 : inexact-ok
++= powr upward intel96 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee8p+0 : inexact-ok
++= powr downward m68k96 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6p+0 : inexact-ok
++= powr tonearest m68k96 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6p+0 : inexact-ok
++= powr towardzero m68k96 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6p+0 : inexact-ok
++= powr upward m68k96 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee8p+0 : inexact-ok
++= powr downward binary128 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6f7caca4f7a29p+0 : inexact-ok
++= powr tonearest binary128 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6f7caca4f7a2ap+0 : inexact-ok
++= powr towardzero binary128 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6f7caca4f7a29p+0 : inexact-ok
++= powr upward binary128 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6f7caca4f7a2ap+0 : inexact-ok
++= powr downward ibm128 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6f7caca4f7ap+0 : inexact-ok
++= powr tonearest ibm128 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6f7caca4f7ap+0 : inexact-ok
++= powr towardzero ibm128 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6f7caca4f7ap+0 : inexact-ok
++= powr upward ibm128 0x2p+0 0x4p-8 : 0x1.02c9a3e778060ee6f7caca4f7a8p+0 : inexact-ok
++powr 2 0x1p-9
++= powr downward binary32 0x2p+0 0x8p-12 : 0x1.0058c8p+0 : inexact-ok
++= powr tonearest binary32 0x2p+0 0x8p-12 : 0x1.0058c8p+0 : inexact-ok
++= powr towardzero binary32 0x2p+0 0x8p-12 : 0x1.0058c8p+0 : inexact-ok
++= powr upward binary32 0x2p+0 0x8p-12 : 0x1.0058cap+0 : inexact-ok
++= powr downward binary64 0x2p+0 0x8p-12 : 0x1.0058c86da1c09p+0 : inexact-ok
++= powr tonearest binary64 0x2p+0 0x8p-12 : 0x1.0058c86da1c0ap+0 : inexact-ok
++= powr towardzero binary64 0x2p+0 0x8p-12 : 0x1.0058c86da1c09p+0 : inexact-ok
++= powr upward binary64 0x2p+0 0x8p-12 : 0x1.0058c86da1c0ap+0 : inexact-ok
++= powr downward intel96 0x2p+0 0x8p-12 : 0x1.0058c86da1c09eap+0 : inexact-ok
++= powr tonearest intel96 0x2p+0 0x8p-12 : 0x1.0058c86da1c09ea2p+0 : inexact-ok
++= powr towardzero intel96 0x2p+0 0x8p-12 : 0x1.0058c86da1c09eap+0 : inexact-ok
++= powr upward intel96 0x2p+0 0x8p-12 : 0x1.0058c86da1c09ea2p+0 : inexact-ok
++= powr downward m68k96 0x2p+0 0x8p-12 : 0x1.0058c86da1c09eap+0 : inexact-ok
++= powr tonearest m68k96 0x2p+0 0x8p-12 : 0x1.0058c86da1c09ea2p+0 : inexact-ok
++= powr towardzero m68k96 0x2p+0 0x8p-12 : 0x1.0058c86da1c09eap+0 : inexact-ok
++= powr upward m68k96 0x2p+0 0x8p-12 : 0x1.0058c86da1c09ea2p+0 : inexact-ok
++= powr downward binary128 0x2p+0 0x8p-12 : 0x1.0058c86da1c09ea1ff19d294cf2fp+0 : inexact-ok
++= powr tonearest binary128 0x2p+0 0x8p-12 : 0x1.0058c86da1c09ea1ff19d294cf2fp+0 : inexact-ok
++= powr towardzero binary128 0x2p+0 0x8p-12 : 0x1.0058c86da1c09ea1ff19d294cf2fp+0 : inexact-ok
++= powr upward binary128 0x2p+0 0x8p-12 : 0x1.0058c86da1c09ea1ff19d294cf3p+0 : inexact-ok
++= powr downward ibm128 0x2p+0 0x8p-12 : 0x1.0058c86da1c09ea1ff19d294cfp+0 : inexact-ok
++= powr tonearest ibm128 0x2p+0 0x8p-12 : 0x1.0058c86da1c09ea1ff19d294cfp+0 : inexact-ok
++= powr towardzero ibm128 0x2p+0 0x8p-12 : 0x1.0058c86da1c09ea1ff19d294cfp+0 : inexact-ok
++= powr upward ibm128 0x2p+0 0x8p-12 : 0x1.0058c86da1c09ea1ff19d294cf8p+0 : inexact-ok
 diff --git a/math/auto-libm-test-out-sinh b/math/auto-libm-test-out-sinh
 index f96252b91c..91ab5c19fa 100644
 --- a/math/auto-libm-test-out-sinh
@@ -7046,10 +7224,18 @@ index 2ce1fece60..14f5b57d0b 100644
  
    /* First run the tests without nscd running, to check that the test
 diff --git a/posix/Makefile b/posix/Makefile
-index 10d70ae0ae..b672f5cad4 100644
+index 10d70ae0ae..8c98512fcf 100644
 --- a/posix/Makefile
 +++ b/posix/Makefile
-@@ -291,6 +291,7 @@ tests := \
+@@ -243,6 +243,7 @@ tests := \
+   bug-regex37 \
+   bug-regex38 \
+   bug-regex39 \
++  bug-regex40 \
+   regexbug1 \
+   runptests \
+   runtests \
+@@ -291,6 +292,7 @@ tests := \
    tst-gai_strerror \
    tst-getopt_long1 \
    tst-glob-bz30635 \
@@ -7057,7 +7243,13 @@ index 10d70ae0ae..b672f5cad4 100644
    tst-glob-tilde \
    tst-glob_symlinks \
    tst-gnuglob \
-@@ -316,7 +317,6 @@ tests := \
+@@ -311,12 +313,12 @@ tests := \
+   tst-regcomp-truncated \
+   tst-regex \
+   tst-regex2 \
++  tst-regexec-regs-free \
+   tst-regexloc \
+   tst-rxspencer \
    tst-rxspencer-no-utf8 \
    tst-sched_getaffinity \
    tst-spawn-chdir \
@@ -7065,7 +7257,7 @@ index 10d70ae0ae..b672f5cad4 100644
    tst-spawn4 \
    tst-spawn5 \
    tst-spawn6 \
-@@ -567,6 +567,7 @@ $(objpfx)tst-regexloc.out: $(gen-locales)
+@@ -567,6 +569,7 @@ $(objpfx)tst-regexloc.out: $(gen-locales)
  $(objpfx)tst-rxspencer.out: $(gen-locales)
  $(objpfx)tst-rxspencer-no-utf8.out: $(gen-locales)
  $(objpfx)tst-regcomp-truncated.out: $(gen-locales)
@@ -7073,6 +7265,173 @@ index 10d70ae0ae..b672f5cad4 100644
  endif
  
  # If we will use the generic uname implementation, we must figure out what
+diff --git a/posix/bug-regex40.c b/posix/bug-regex40.c
+new file mode 100644
+index 0000000000..a748091534
+--- /dev/null
++++ b/posix/bug-regex40.c
+@@ -0,0 +1,161 @@
++/* Test that allocation failures during regexec are reported cleanly
++   with a backreference pattern (BZ #34949).
++   Copyright The GNU Toolchain Authors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++/* With a backreference in the pattern, check_matching returned the
++   REG_ESPACE error code instead of -2 when an allocation failed in its
++   initialization block, and re_search_internal used it as a match
++   position.  This test runs regexec once for each allocation it
++   performs, failing that allocation, in a subprocess so that a crash
++   is reported as a test failure.  The subject is empty, so the group
++   is never closed and the injected failures stay in the initialization
++   block of check_matching.  */
++
++#include <errno.h>
++#include <regex.h>
++#include <stdbool.h>
++#include <stdio.h>
++#include <support/check.h>
++#include <support/namespace.h>
++#include <support/support.h>
++
++/* Data structure allocated via MAP_SHARED, so that writes from the
++   subprocess are visible.  */
++struct shared_data
++{
++  /* Number of tracked allocations performed so far.  */
++  volatile unsigned int allocation_count;
++
++  /* If this number is reached, one allocation fails.  */
++  volatile unsigned int failing_allocation;
++};
++
++/* Allocation count in shared mapping.  */
++static struct shared_data *shared;
++
++/* Returns true if a failure should be injected for this allocation.  */
++static bool
++fail_this_allocation (void)
++{
++  if (shared != NULL)
++    {
++      unsigned int count = shared->allocation_count;
++      shared->allocation_count = count + 1;
++      return count == shared->failing_allocation;
++    }
++  else
++    return false;
++}
++
++/* Failure-injecting wrappers for allocation functions used by glibc.  */
++
++void *
++malloc (size_t size)
++{
++  if (fail_this_allocation ())
++    {
++      errno = ENOMEM;
++      return NULL;
++    }
++  extern __typeof (malloc) __libc_malloc;
++  return __libc_malloc (size);
++}
++
++void *
++calloc (size_t a, size_t b)
++{
++  if (fail_this_allocation ())
++    {
++      errno = ENOMEM;
++      return NULL;
++    }
++  extern __typeof (calloc) __libc_calloc;
++  return __libc_calloc (a, b);
++}
++
++void *
++realloc (void *ptr, size_t size)
++{
++  if (fail_this_allocation ())
++    {
++      errno = ENOMEM;
++      return NULL;
++    }
++  extern __typeof (realloc) __libc_realloc;
++  return __libc_realloc (ptr, size);
++}
++
++static regex_t preg;
++
++/* No-op subprocess to verify that support_isolate_in_subprocess does
++   not perform any heap allocations.  */
++static void
++no_op (void *ignored)
++{
++}
++
++/* Run regexec in a subprocess.  The pattern does not match the empty
++   subject, and regexec also reports an allocation failure as
++   REG_NOMATCH.  */
++static void
++test_in_subprocess (void *ignored)
++{
++  TEST_COMPARE (regexec (&preg, "", 0, NULL, 0), REG_NOMATCH);
++}
++
++static int
++do_test (void)
++{
++  TEST_COMPARE (regcomp (&preg, "\\(a\\)*\\1", 0), 0);
++
++  shared = support_shared_allocate (sizeof (*shared));
++
++  /* Disable fault injection.  */
++  shared->failing_allocation = ~0U;
++
++  support_isolate_in_subprocess (no_op, NULL);
++  TEST_COMPARE (shared->allocation_count, 0);
++
++  shared->allocation_count = 0;
++  support_isolate_in_subprocess (test_in_subprocess, NULL);
++
++  /* The number of allocations in the successful case, plus some
++     slack.  Once the number of expected allocations is exceeded,
++     injecting further failures does not make a difference.  */
++  unsigned int maximum_allocation_count = shared->allocation_count;
++  printf ("info: regexec performs %u allocations\n",
++	  maximum_allocation_count);
++  TEST_VERIFY (maximum_allocation_count > 0);
++  maximum_allocation_count += 10;
++
++  for (unsigned int inject_at = 0; inject_at <= maximum_allocation_count;
++       ++inject_at)
++    {
++      shared->allocation_count = 0;
++      shared->failing_allocation = inject_at;
++      support_isolate_in_subprocess (test_in_subprocess, NULL);
++    }
++
++  support_shared_free (shared);
++  shared = NULL;
++  regfree (&preg);
++
++  return 0;
++}
++
++#include <support/test-driver.c>
 diff --git a/posix/glob.c b/posix/glob.c
 index 17b8b90cde..7594d41cb7 100644
 --- a/posix/glob.c
@@ -7207,10 +7566,58 @@ index 5e0925dff9..b820136c86 100644
    dfa->nodes[dfa->nodes_len] = token;
    dfa->nodes[dfa->nodes_len].constraint = 0;
 diff --git a/posix/regexec.c b/posix/regexec.c
-index 9ac5565295..cf1d405018 100644
+index 9ac5565295..50063ac48f 100644
 --- a/posix/regexec.c
 +++ b/posix/regexec.c
-@@ -4148,10 +4148,7 @@ match_ctx_add_entry (re_match_context_t *mctx, Idx node, Idx str_idx, Idx from,
+@@ -476,6 +476,7 @@ re_copy_regs (struct re_registers *regs, regmatch_t *pmatch, Idx nregs,
+       if (__glibc_unlikely (regs->end == NULL))
+ 	{
+ 	  re_free (regs->start);
++	  regs->start = NULL;
+ 	  return REGS_UNALLOCATED;
+ 	}
+       regs->num_regs = need_regs;
+@@ -488,16 +489,14 @@ re_copy_regs (struct re_registers *regs, regmatch_t *pmatch, Idx nregs,
+ 	{
+ 	  regoff_t *new_start = re_realloc (regs->start, regoff_t, need_regs);
+ 	  regoff_t *new_end;
+-	  if (__glibc_unlikely (new_start == NULL))
+-	    return REGS_UNALLOCATED;
++	  if (new_start != NULL)
++	    regs->start = new_start;
+ 	  new_end = re_realloc (regs->end, regoff_t, need_regs);
+-	  if (__glibc_unlikely (new_end == NULL))
+-	    {
+-	      re_free (new_start);
+-	      return REGS_UNALLOCATED;
+-	    }
+-	  regs->start = new_start;
+-	  regs->end = new_end;
++	  if (new_end != NULL)
++	    regs->end = new_end;
++	  if (__glibc_unlikely (new_start == NULL
++				|| new_end == NULL))
++	    return REGS_UNALLOCATED;
+ 	  regs->num_regs = need_regs;
+ 	}
+     }
+@@ -1078,13 +1077,13 @@ check_matching (re_match_context_t *mctx, bool fl_longest_match,
+ 	  at_init_state = false;
+ 	  err = check_subexp_matching_top (mctx, &cur_state->nodes, 0);
+ 	  if (__glibc_unlikely (err != REG_NOERROR))
+-	    return err;
++	    return -2;
+ 
+ 	  if (cur_state->has_backref)
+ 	    {
+ 	      err = transit_state_bkref (mctx, &cur_state->nodes);
+ 	      if (__glibc_unlikely (err != REG_NOERROR))
+-		return err;
++		return -2;
+ 	    }
+ 	}
+     }
+@@ -4148,10 +4147,7 @@ match_ctx_add_entry (re_match_context_t *mctx, Idx node, Idx str_idx, Idx from,
        new_entry = re_realloc (mctx->bkref_ents, struct re_backref_cache_entry,
  			      mctx->abkref_ents * 2);
        if (__glibc_unlikely (new_entry == NULL))
@@ -7702,6 +8109,221 @@ index 209b8802c6..f69c2292e6 100644
  
    support_shared_free (shared);
  
+diff --git a/posix/tst-regexec-regs-free.c b/posix/tst-regexec-regs-free.c
+new file mode 100644
+index 0000000000..a186c67c81
+--- /dev/null
++++ b/posix/tst-regexec-regs-free.c
+@@ -0,0 +1,209 @@
++/* Test regexec regs with injected allocation failures (bug 35136).
++   Copyright (C) 2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++/* This test invokes regexec failing one memory allocation in each
++   call.  We test that neither of the pointers in the "regs" structure
++   after the call, was one of the pointers freed due to the failed
++   alloc.  */
++
++#include <errno.h>
++#include <regex.h>
++#include <stdbool.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <malloc.h>
++#include <string.h>
++#include <support/check.h>
++#include <support/support.h>
++#include <support/xdlfcn.h>
++
++static void *(*real_malloc) (size_t);
++static void *(*real_realloc) (void *, size_t);
++static void (*real_free) (void *);
++
++/* This must be a constructor in case malloc et al are called before
++   main.  */
++static void __attribute__ ((constructor))
++resolve_allocator (void)
++{
++  real_malloc = xdlsym (RTLD_NEXT, "malloc");
++  real_realloc = xdlsym (RTLD_NEXT, "realloc");
++  real_free = xdlsym (RTLD_NEXT, "free");
++}
++
++/* Number of malloc/realloc calls we've made.  */
++static int alloc_count = 1;
++/* Which call to artificially fail.  */
++static int alloc_to_fail = -1;
++
++static struct free_list_t {
++  struct free_list_t *next;
++} *free_list = NULL;
++
++static int
++fail_this_allocation (void)
++{
++  unsigned int count = alloc_count;
++  alloc_count = count + 1;
++  return count == alloc_to_fail;
++}
++
++static void
++set_to_fail (unsigned int which)
++{
++  alloc_to_fail = which;
++  alloc_count = 0;
++
++  /* To speed up the test, only record chunks that were freed during
++     this iteration.  */
++  free_list = NULL;
++}
++
++static void
++set_no_fails (void)
++{
++  alloc_to_fail = -1;
++  alloc_count = 1;
++}
++
++void *
++malloc (size_t size)
++{
++  if (fail_this_allocation ())
++    {
++      errno = ENOMEM;
++      return NULL;
++    }
++  void *p = real_malloc (size);
++  return p;
++}
++
++void *
++realloc (void *ptr, size_t size)
++{
++  if (fail_this_allocation ())
++    {
++      errno = ENOMEM;
++      return NULL;
++    }
++
++  /* Always do malloc/copy/free so that all pointers are unique.  */
++  void *p = real_malloc (size);
++  if (p == NULL)
++    return p;
++  size_t old_sz = malloc_usable_size (ptr);
++  memcpy (p, ptr, (size < old_sz) ? size : old_sz);
++  /* This is the fake free, below.  */
++  free (ptr);
++  return p;
++}
++
++static bool
++was_freed (void *ptr)
++{
++  struct free_list_t *fp = free_list;
++  while (fp != NULL)
++    {
++      if (fp == ptr)
++	return true;
++      fp = fp->next;
++    }
++  return false;
++}
++
++void
++free (void *ptr)
++{
++  if (ptr == NULL)
++    return;
++
++  /* This is the core of the test - if a double free is detected while
++     we're running the test, fail.  Do not fail for double free
++     outside the test code.  */
++  if (was_freed (ptr) && alloc_to_fail >= 0)
++    {
++      FAIL ("double free detected");
++      return;
++    }
++
++  /* Don't actually free it, just add it to the list, so we know every
++     allocation gives a unique pointer.  */
++  struct free_list_t *fp = (struct free_list_t *)ptr;
++  fp->next = free_list;
++  free_list = fp;
++}
++
++static int
++do_test (void)
++{
++  struct re_pattern_buffer pattern = {0};
++  struct re_registers regs = {0};
++  char expr[] = "(a)(b)(c)";
++  char input[] = "_abc_";
++
++  re_set_syntax (RE_SYNTAX_POSIX_EXTENDED);
++  const char *error = re_compile_pattern (expr, strlen (expr), &pattern);
++  TEST_VERIFY (error == NULL);
++
++  int which_fails;
++
++  /* There are about 13 allocations in re_search.  */
++
++  /* This loop tests the realloc case in re_copy_regs.  */
++  for (which_fails = 2; which_fails < 20; which_fails ++)
++    {
++      set_to_fail (which_fails);
++      /* We allocate these buffers here, and free them after.  The
++	 bug caused one of these to be freed after a failed
++	 realloc, but not removed from the regs structure.  */
++      regoff_t *start = xmalloc (sizeof (regoff_t));
++      regoff_t *end = xmalloc (sizeof (regoff_t));
++      /* The pattern needs >=4 regs, but we're giving it 1, so a
++	 realloc will be required.  */
++      re_set_registers (&pattern, &regs, 1, start, end);
++
++      /* We don't care if this succeeds or not (it won't).  We only
++	 care if a double free happens below.  */
++      re_search (&pattern, input, strlen (input),
++		 0, strlen (input), &regs);
++
++      /* The test fails if one of these frees causes a double
++	 free.  */
++      free (regs.start);
++      free (regs.end);
++      set_no_fails ();
++    }
++
++  /* This loop tests the malloc case.  */
++  for (which_fails = 0; which_fails < 20; which_fails ++)
++    {
++      set_to_fail (which_fails);
++      re_set_registers (&pattern, &regs, 0, NULL, NULL);
++
++      re_search (&pattern, input, strlen (input),
++		 0, strlen (input), &regs);
++
++      free (regs.start);
++      free (regs.end);
++      set_no_fails ();
++    }
++
++  return 0;
++}
++
++#include <support/test-driver.c>
 diff --git a/posix/tst-spawn-chdir-posix.c b/posix/tst-spawn-chdir-posix.c
 deleted file mode 100644
 index 3f8d8952bb..0000000000
@@ -7800,6 +8422,141 @@ index 8fdc8b8caf..9a49e102ee 100644
        saved_wordv = pwordexp->we_wordv;
        pwordexp->we_wordv = dup;
      }
+diff --git a/resolv/Makefile b/resolv/Makefile
+index 28f6ba6c3b..411e1ce840 100644
+--- a/resolv/Makefile
++++ b/resolv/Makefile
+@@ -121,6 +121,7 @@ tests += \
+   tst-resolv-invalid-ptr \
+   tst-resolv-network \
+   tst-resolv-noaaaa \
++  tst-resolv-noaaaa-truncated \
+   tst-resolv-noaaaa-vc \
+   tst-resolv-nondecimal \
+   tst-resolv-res_init-failure \
+@@ -324,6 +325,8 @@ $(objpfx)tst-resolv-invalid-ptr: $(objpfx)libresolv.so \
+   $(shared-thread-library)
+ $(objpfx)tst-resolv-no-search: $(objpfx)libresolv.so $(shared-thread-library)
+ $(objpfx)tst-resolv-noaaaa: $(objpfx)libresolv.so $(shared-thread-library)
++$(objpfx)tst-resolv-noaaaa-truncated: $(objpfx)libresolv.so \
++  $(shared-thread-library)
+ $(objpfx)tst-resolv-noaaaa-vc: $(objpfx)libresolv.so $(shared-thread-library)
+ $(objpfx)tst-resolv-nondecimal: $(objpfx)libresolv.so $(shared-thread-library)
+ $(objpfx)tst-resolv-qtypes: $(objpfx)libresolv.so $(shared-thread-library)
+diff --git a/resolv/res-noaaaa.c b/resolv/res-noaaaa.c
+index a340e9f4a6..c1677f5000 100644
+--- a/resolv/res-noaaaa.c
++++ b/resolv/res-noaaaa.c
+@@ -16,6 +16,7 @@
+    License along with the GNU C Library; if not, see
+    <https://www.gnu.org/licenses/>.  */
+ 
++#include <assert.h>
+ #include <resolv.h>
+ #include <string.h>
+ #include <resolv-internal.h>
+@@ -102,42 +103,62 @@ __res_handle_no_aaaa (struct resolv_context *ctx,
+     p[3] = C_IN;
+   }
+ 
+-  /* Clear the output buffer, to avoid reading undefined data when
+-     rewriting the result from A to AAAA.  */
+-  memset (ans, 0, anssiz);
+-
+-  /* Always perform the message translation, independent of the error
+-     code.  */
++  /* Always perform the message translation, independent of the DNS
++     error code (rcode field).  */
+   ret = __res_context_send (ctx,
+                             start_of_query, end_of_query - start_of_query,
+                             NULL, 0, ans, anssiz,
+                             NULL, NULL, NULL, NULL, NULL);
+ 
+-  /* Patch in the AAAA question type if there is room and the A query
+-     type was received.  */
+-  after_question = ans + sizeof (HEADER);
+-  if (__ns_name_skip (&after_question, ans + anssiz) == 0
+-      && ans + anssiz - after_question >= 4
+-      && qtype_matches (after_question, T_A))
++  if (ret > 0)
+     {
+-      ((unsigned char *) after_question)[1] = T_AAAA;
++      /* __res_context_send performs transaction ID matching and reads
++         the DNS header, even in send_vc.  This means that there are
++         at least this many bytes.  */
++      assert (ret >= sizeof (HEADER));
++
++      /* Clamp oversized responses (particularly TCP) to the response
++         buffer size.  */
++      if (ret > anssiz)
++        ret = anssiz;
+ 
+       /* Create an aligned copy of the header.  Hide all data except
+-         the question from the response.  Put back the header.  There is
+-         no need to change the response code.  The zero answer count turns
++         the question from the response.  The zero answer count turns
+          a positive response with data into a no-data response.  */
+       memcpy (&replacement.header, ans, sizeof (replacement.header));
+       replacement.header.ancount = htons (0);
+       replacement.header.nscount = htons (0);
+       replacement.header.arcount = htons (0);
+-      memcpy (ans, &replacement.header, sizeof (replacement.header));
+ 
+-      /* Truncate the reply.  */
+-      if (ret <= 0)
+-        *result = ret;
++      /* Check if the buffer contains a QNAME and QTYPE.  The TCP path
++         in send_vc currently does not ensure this.  */
++      after_question = ans + sizeof (HEADER);
++      if (replacement.header.qdcount == htons (1)
++          && __ns_name_skip (&after_question, ans + ret) == 0
++          && ans + ret - after_question >= 4
++          && qtype_matches (after_question, T_A))
++        {
++          /* Patch in the AAAA question type if there is room and the A query
++             type was received.  */
++          ((unsigned char *) after_question)[1] = T_AAAA;
++          *result = after_question - ans + 4;
++        }
+       else
+-        *result = after_question - ans + 4;
++        {
++          /* Otherwise, mark the response as malformed.  */
++          replacement.header.qdcount = htons (0);
++          /* Preserve the original error code.  */
++          if (replacement.header.rcode == 0)
++            replacement.header.rcode = FORMERR;
++          *result = sizeof (HEADER);
++        }
++
++      /* Put back the modified header.  */
++      memcpy (ans, &replacement.header, sizeof (replacement.header));
+     }
++  else
++    /* Error case.  Let the caller handle it.  */
++    *result = ret;
+ 
+   return true;
+ }
+diff --git a/resolv/res_send.c b/resolv/res_send.c
+index cf27fa7ad6..4e39ac9d47 100644
+--- a/resolv/res_send.c
++++ b/resolv/res_send.c
+@@ -440,11 +440,9 @@ context_send_common (struct resolv_context *ctx,
+     }
+ 
+   int result;
+-  if (__res_handle_no_aaaa (ctx, buf, buflen, ans, anssiz, &result))
+-    return result;
+-
+-  result = __res_context_send (ctx, buf, buflen, NULL, 0, ans, anssiz,
+-			       NULL, NULL, NULL, NULL, NULL);
++  if (!__res_handle_no_aaaa (ctx, buf, buflen, ans, anssiz, &result))
++    result = __res_context_send (ctx, buf, buflen, NULL, 0, ans, anssiz,
++				 NULL, NULL, NULL, NULL, NULL);
+   __resolv_context_put (ctx);
+   return result;
+ }
 diff --git a/resolv/resolv_conf.c b/resolv/resolv_conf.c
 index d33f32ac1a..a688d4223b 100644
 --- a/resolv/resolv_conf.c
@@ -7837,6 +8594,247 @@ index d33f32ac1a..a688d4223b 100644
                break;
              /* Otherwise, a mismatch indicates a match failure.  */
              return false;
+diff --git a/resolv/tst-resolv-noaaaa-truncated.c b/resolv/tst-resolv-noaaaa-truncated.c
+new file mode 100644
+index 0000000000..dcf0b25ca0
+--- /dev/null
++++ b/resolv/tst-resolv-noaaaa-truncated.c
+@@ -0,0 +1,207 @@
++/* Test the RES_NOAAAA resolver with a response that needs to be truncated.
++   Copyright (C) 2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <arpa/nameser.h>
++#include <netdb.h>
++#include <resolv.h>
++#include <stdbool.h>
++#include <stdio.h>
++#include <string.h>
++#include <support/check.h>
++#include <support/next_to_fault.h>
++#include <support/resolv_test.h>
++
++/* Used to keep track of the number of TCP queries.  */
++static volatile unsigned int queries;
++
++/* This is used to communicate the size of the generated packet from
++   the response call to the main test function.  */
++static volatile unsigned int packet_size;
++
++/* Can be used to override the RCODE in the response.  Default is success.  */
++static volatile int response_rcode;
++
++/* Stop response generation after the header.  */
++static volatile bool header_only;
++
++static void
++response (const struct resolv_response_context *ctx,
++          struct resolv_response_builder *b,
++          const char *qname, uint16_t qclass, uint16_t qtype)
++{
++  /* If not using TCP, just force its use.  This means that send_vc is
++     used internally, which performs less query matching therefore can
++     produce a response with a really small buffer.  */
++  if (!ctx->tcp)
++    {
++      struct resolv_response_flags flags = {.tc = true};
++      resolv_response_init (b, flags);
++      resolv_response_add_question (b, qname, qclass, qtype);
++      return;
++    }
++
++  /* AAAA queries are supposed to be disabled.  */
++  TEST_COMPARE (qtype, T_A);
++  TEST_COMPARE (qclass, C_IN);
++  TEST_COMPARE_STRING (qname, "example.com");
++  ++queries;
++
++  struct resolv_response_flags flags = { .rcode = response_rcode, };
++  resolv_response_init (b, flags);
++
++  if (!header_only)
++    {
++      /* Deliberate name mismatch, to exceed the client buffer size.  */
++      resolv_response_add_question (b, "longer-subdomain.example.com",
++                                    qclass, qtype);
++
++      resolv_response_section (b, ns_s_an);
++
++      resolv_response_open_record (b, qname, qclass, qtype, 60);
++      char ipv4[4] = {192, 0, 2, 1};
++      resolv_response_add_data (b, &ipv4, sizeof (ipv4));
++      resolv_response_close_record (b);
++    }
++
++  packet_size = resolv_response_length (b);
++}
++
++static void
++test_with_size (size_t answer_size, bool do_query)
++{
++  struct support_next_to_fault ntf
++    = support_next_to_fault_allocate (answer_size);
++  queries = 0;
++
++  int ret;
++  if (do_query)
++    {
++      printf ("info: testing with res_nquery, buffer size %zu\n", answer_size);
++      ret = res_nquery (&_res, "example.com", C_IN, T_A,
++                        (unsigned char *) ntf.buffer, ntf.length);
++    }
++  else
++    {
++      printf ("info: testing with res_nsend, buffer size %zu\n", answer_size);
++      unsigned char querybuf[512];
++      ret = res_nmkquery (&_res, QUERY, "example.com", C_IN, T_A,
++                          NULL, 0, NULL, querybuf, sizeof (querybuf));
++      TEST_VERIFY_EXIT (ret > 0);
++      ret = res_nsend (&_res, querybuf, ret,
++                       (unsigned char *) ntf.buffer, ntf.length);
++    }
++  TEST_COMPARE (queries, 1);
++  if (response_rcode == 0 || !do_query)
++    /* In the A case, we get back the size of the packet in the TCP
++       payload. */
++    TEST_COMPARE (ret, packet_size);
++  else
++    {
++      /* This is the SERVFAIL case.  */
++      TEST_COMPARE (ret, -1);
++      TEST_COMPARE (h_errno, TRY_AGAIN);
++    }
++
++  /* The AAAA case cannot perform proper rewriting because the
++     response is partial.  */
++  if (do_query)
++    {
++      h_errno = 0;
++      ret = res_nquery (&_res, "example.com", C_IN, T_AAAA,
++                        (unsigned char *) ntf.buffer, ntf.length);
++      /* res_nquery translates the FORMERR response.  */
++      TEST_COMPARE (ret, -1);
++      if (response_rcode == 0)
++        TEST_COMPARE (h_errno, NO_RECOVERY);
++      else
++        /* This is the SERVFAIL case.  */
++        TEST_COMPARE (h_errno, TRY_AGAIN);
++    }
++  else
++    {
++      unsigned char querybuf[512];
++      ret = res_nmkquery (&_res, QUERY, "example.com", C_IN, T_AAAA,
++                          NULL, 0, NULL, querybuf, sizeof (querybuf));
++      TEST_VERIFY_EXIT (ret > 0);
++      ret = res_nsend (&_res, querybuf, ret,
++                       (unsigned char *) ntf.buffer, ntf.length);
++      TEST_COMPARE (ret, sizeof (HEADER));
++    }
++
++  TEST_COMPARE (queries, 2);
++
++  /* Even though res_nquery returned -1, check the buffer contents as
++     in the res_nsend case.  The current implementation writes to the
++     buffer even if it returns -1 in this case.  */
++  {
++    /* Produce an aligned copy.  */
++    HEADER hdr;
++    memcpy (&hdr, ntf.buffer, sizeof (hdr));
++    TEST_COMPARE (hdr.rcode, response_rcode ?: FORMERR);
++    TEST_COMPARE (hdr.qdcount, htons (0));
++    TEST_COMPARE (hdr.ancount, htons (0));
++    TEST_COMPARE (hdr.nscount, htons (0));
++    TEST_COMPARE (hdr.arcount, htons (0));
++  }
++
++  support_next_to_fault_free (&ntf);
++}
++
++static int
++do_test (void)
++{
++  struct resolv_test *obj = resolv_test_start
++    ((struct resolv_redirect_config)
++     {
++       .response_callback = response
++     });
++
++  _res.options |= RES_NOAAAA;
++
++  printf ("info: UDP-then-TCP test\n");
++  for (int do_query = 0; do_query < 2; ++do_query)
++    /* This buffer is large enough to store the "example.com"
++       question, but not the overlong response.  */
++    test_with_size (32, do_query);
++
++  /* Force the use of TCP, so that send_vc is used directly.  This
++     way, we can use a smaller answer buffer.  Without TCP, send_dg
++     needs the full question section for query matching.  */
++  printf ("info: TCP test\n");
++  _res.options |= RES_USEVC;
++  for (int do_query = 0; do_query < 2; ++do_query)
++    /* The size range covers various cut-off points in the reply with
++       the long name.  */
++    for (int buffer_size = 28; buffer_size <= 45; ++buffer_size)
++      test_with_size (buffer_size, do_query);
++
++  printf ("info: test SERVFAIL response\n");
++  response_rcode = SERVFAIL;
++  for (int do_query = 0; do_query < 2; ++do_query)
++    test_with_size (32, do_query);
++
++  printf ("info: test SERVFAIL response (header only)\n");
++  header_only = true;
++  for (int do_query = 0; do_query < 2; ++do_query)
++    test_with_size (32, do_query);
++
++  resolv_test_end (obj);
++  return 0;
++}
++
++#include <support/test-driver.c>
+diff --git a/resolv/tst-resolv-noaaaa.c b/resolv/tst-resolv-noaaaa.c
+index c16e47cea0..edf7d405fa 100644
+--- a/resolv/tst-resolv-noaaaa.c
++++ b/resolv/tst-resolv-noaaaa.c
+@@ -167,7 +167,22 @@ libresolv_query (unsigned int mode, const char *qname, uint16_t qtype,
+                                 NULL, 0, NULL, querybuf, sizeof (querybuf));
+         TEST_VERIFY_EXIT (ret > 0);
+         errno = saved_errno;
+-        return res_nsend (&_res, querybuf, ret, buf, buflen);
++        ret = res_nsend (&_res, querybuf, ret, buf, buflen);
++
++        /* Second resolver operation which tries to install an
++           override context.  Tests bug 35149.  */
++        unsigned int saved_queries = queries;
++        saved_errno = errno;
++        int saved_herrno = h_errno;
++        queries = 0;
++        check_hostent ("post-res_nsend verification",
++                       gethostbyname ("an1.ns2.ar1.example"),
++                       "name: an1.ns2.ar1.example\n"
++                       "address: 192.0.2.1\n");
++        h_errno = saved_herrno;
++        queries = saved_queries;
++        errno = saved_errno;
++        return ret;
+       }
+     }
+   __builtin_unreachable ();
 diff --git a/resolv/tst-resolv-res_init-skeleton.c b/resolv/tst-resolv-res_init-skeleton.c
 index 1e4c59dac9..e51a532c7e 100644
 --- a/resolv/tst-resolv-res_init-skeleton.c
@@ -8841,6 +9839,58 @@ index 67952cc5f2..28ef77be88 100644
  
  CFLAGS-test-float-sve-wrappers.c = $(sve-cflags)
  CFLAGS-test-double-sve-wrappers.c = $(sve-cflags)
+diff --git a/sysdeps/aarch64/fpu/advsimd/finite_pow.h b/sysdeps/aarch64/fpu/advsimd/finite_pow.h
+index a9a9b38282..4810d2df71 100644
+--- a/sysdeps/aarch64/fpu/advsimd/finite_pow.h
++++ b/sysdeps/aarch64/fpu/advsimd/finite_pow.h
+@@ -164,7 +164,7 @@ exp_inline (double x, double xtail, uint32_t sign_bias)
+   /* exp(x) = 2^(k/N) * exp(r) ~= scale + scale * (exp(r) - 1).  */
+   /* Evaluation is optimized assuming superscalar pipelined execution.  */
+   double r2 = r * r;
+-  double tmp = r + r2 * Cs[0] + r * r2 * (Cs[1] + r * Cs[2]);
++  double tmp = ((Cs[1] + r * Cs[2]) * r + Cs[0]) * r2 + r;
+   if (__glibc_unlikely (abstop == 0))
+     return special_case (tmp, sbits, ki);
+   double scale = asdouble (sbits);
+diff --git a/sysdeps/aarch64/fpu/advsimd/v_pow_inline.h b/sysdeps/aarch64/fpu/advsimd/v_pow_inline.h
+index 5020fda843..7680e78877 100644
+--- a/sysdeps/aarch64/fpu/advsimd/v_pow_inline.h
++++ b/sysdeps/aarch64/fpu/advsimd/v_pow_inline.h
+@@ -149,7 +149,7 @@ v_exp_inline (float64x2_t x, float64x2_t neg_xtail, const struct data *d)
+   /* z - kd is in [-1, 1] in non-nearest rounding modes.  */
+   float64x2_t exp_consts = vld1q_f64 (&d->inv_ln2_n);
+   float64x2_t z = vmulq_laneq_f64 (x, exp_consts, 0);
+-  float64x2_t kd = vrndnq_f64 (z);
++  float64x2_t kd = vrndaq_f64 (z);
+   uint64x2_t ki = vreinterpretq_u64_s64 (vcvtaq_s64_f64 (z));
+   float64x2_t ln2_n = vld1q_f64 (&d->ln2_lo_n);
+   float64x2_t r = vfmsq_laneq_f64 (x, kd, ln2_n, 1);
+diff --git a/sysdeps/aarch64/fpu/advsimd/v_powf_inline.h b/sysdeps/aarch64/fpu/advsimd/v_powf_inline.h
+index f4c86bf403..6291c4da5d 100644
+--- a/sysdeps/aarch64/fpu/advsimd/v_powf_inline.h
++++ b/sysdeps/aarch64/fpu/advsimd/v_powf_inline.h
+@@ -26,7 +26,7 @@ exp2_core_with_sbias (const struct data *d, float64x2_t ylogx,
+ {
+   /* N*x = k + r with r in [-1/2, 1/2].  */
+   float64x2_t kd = vrndnq_f64 (ylogx);
+-  int64x2_t ki = vcvtaq_s64_f64 (ylogx);
++  int64x2_t ki = vcvtnq_s64_f64 (ylogx);
+   float64x2_t r = vsubq_f64 (ylogx, kd);
+ 
+   /* exp2(x) = 2^(k/N) * 2^r ~= s * (C0*r^3 + C1*r^2 + C2*r + 1).  */
+diff --git a/sysdeps/aarch64/fpu/advsimd/v_powrf_inline.h b/sysdeps/aarch64/fpu/advsimd/v_powrf_inline.h
+index ea87a2b85b..85e722e316 100644
+--- a/sysdeps/aarch64/fpu/advsimd/v_powrf_inline.h
++++ b/sysdeps/aarch64/fpu/advsimd/v_powrf_inline.h
+@@ -159,7 +159,7 @@ exp2_core (const struct data *d, float64x2_t ylogx)
+ {
+   /* N*x = k + r with r in [-1/2, 1/2].  */
+   float64x2_t kd = vrndnq_f64 (ylogx);
+-  int64x2_t ki = vcvtaq_s64_f64 (ylogx);
++  int64x2_t ki = vcvtnq_s64_f64 (ylogx);
+   float64x2_t r = vsubq_f64 (ylogx, kd);
+ 
+   /* exp2(x) = 2^(k/N) * 2^r ~= s * (C0*r^3 + C1*r^2 + C2*r + 1).  */
 diff --git a/sysdeps/aarch64/fpu/sve/log1pf.c b/sysdeps/aarch64/fpu/sve/log1pf.c
 index 450892cedf..3982911808 100644
 --- a/sysdeps/aarch64/fpu/sve/log1pf.c
