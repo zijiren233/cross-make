@@ -39,7 +39,7 @@ permissions:
 jobs:
   init:
     name: Initialize
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     outputs:
       release-platform: ${{ steps.platform.outputs.release_platform }}
       tag: ${{ steps.tag.outputs.tag }}
@@ -91,7 +91,7 @@ jobs:
 
   chunks:
     name: Split the target list
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     outputs:
       chunks: ${{ steps.chunks.outputs.chunks }}
     steps:
@@ -109,7 +109,7 @@ jobs:
   dispatch:
     name: Start the chunks
     needs: [init, chunks]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     steps:
       - uses: actions/checkout@v4
 

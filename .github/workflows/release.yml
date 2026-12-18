@@ -25,7 +25,9 @@ on:
 jobs:
   release:
     name: Release ${{ inputs.target }}
-    runs-on: ubuntu-24.04
+    # one toolchain of a few hundred MB at most, about half a minute: the slim
+    # runner has one vCPU and 15 minutes
+    runs-on: ubuntu-slim
     steps:
       - uses: actions/checkout@v4
 

@@ -76,7 +76,7 @@ jobs:
   # Get sources cache key first
   cache-key:
     name: Get Cache Key
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     outputs:
       key: ${{ steps.cache-key.outputs.key }}
     steps:
@@ -94,7 +94,9 @@ jobs:
           echo "key=sources-${KEY}" >> $GITHUB_OUTPUT
           echo "Sources cache key: sources-${KEY}"
 
-  # Download sources once, shared by all targets
+  # Download sources once, shared by all targets. The job stays on the full
+  # image: the 3.5 GB artifact it uploads comes too close to the 15 minutes of
+  # the slim runner.
   sources:
     name: Prepare Sources
     needs: cache-key

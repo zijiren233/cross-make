@@ -29,7 +29,7 @@ permissions:
 jobs:
   dispatch:
     name: Dispatch clang (${{ matrix.platform }})
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     strategy:
       fail-fast: false
       matrix:
