@@ -25,7 +25,6 @@ on:
           - linux-powerpc64le
           - linux-s390x
           - darwin-aarch64
-          - darwin-x86_64
       extra-build-flags:
         description: "Extra flags for build.sh"
         required: false
@@ -43,7 +42,7 @@ on:
         required: true
         type: string
       platform:
-        description: "Platform identifier (e.g., linux-aarch64, darwin-x86_64)"
+        description: "Platform identifier (e.g., linux-aarch64, darwin-aarch64)"
         required: true
         type: string
       extra-build-flags:

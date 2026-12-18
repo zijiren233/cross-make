@@ -19,7 +19,6 @@ on:
           - linux-powerpc64le
           - linux-s390x
           - darwin-aarch64
-          - darwin-x86_64
           - windows-x86_64
           - windows-arm64
       tag:
@@ -44,7 +43,7 @@ on:
         required: true
         type: string
       platform:
-        description: "Platform identifier (e.g., linux-aarch64, darwin-x86_64)"
+        description: "Platform identifier (e.g., linux-aarch64, darwin-aarch64)"
         required: true
         type: string
       tag:
@@ -148,9 +147,6 @@ jobs:
               ;;
             darwin-aarch64)
               echo "runs-on=macos-26" >> $GITHUB_OUTPUT
-              ;;
-            darwin-x86_64)
-              echo "runs-on=macos-26-intel" >> $GITHUB_OUTPUT
               ;;
             # windows-hosted clang: cross-build on linux, test on windows
             windows-x86_64)
@@ -286,16 +282,9 @@ jobs:
           # disk numbers rot as runner images change layout
           DISK=$(diskutil info / | awk '/Part of Whole/ {print $4}')
           echo "Using APFS container: $DISK"
-          if [ "${{ inputs.target }}" = "clang" ]; then
-            # LLVM build dirs exceed the RAM disk budget; use disk-backed
-            # case-sensitive volumes for the clang toolchain build
-            diskutil apfs addVolume $DISK "Case-sensitive APFS" cross
-          elif [[ "${{ inputs.platform }}" == "darwin-x86_64" ]]; then
-            # RAM disk for work directory (x86_64 only, aarch64 has enough disk space)
-            diskutil erasevolume "Case-sensitive HFS+" cross $(hdiutil attach -nomount ram://12582912)
-          else
-            diskutil apfs addVolume $DISK "Case-sensitive APFS" cross
-          fi
+          # disk-backed: the LLVM build dirs exceed any RAM disk budget,
+          # and the arm64 image has enough disk space
+          diskutil apfs addVolume $DISK "Case-sensitive APFS" cross
           # Physical disk for orig directory (case-sensitive for FreeBSD/NetBSD)
           diskutil apfs addVolume $DISK "Case-sensitive APFS" orig
           rsync -a --exclude=sources ./ /Volumes/cross/
