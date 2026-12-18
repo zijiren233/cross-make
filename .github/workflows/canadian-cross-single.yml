@@ -195,7 +195,8 @@ jobs:
           HOST="${{ inputs.host }}"
           TAG="${{ needs.setup.outputs.tag }}"
           PLATFORM="${{ inputs.build-platform }}"
-          RELEASE_TAG="${TAG}-${PLATFORM}"
+          # a cross toolchain is in the release of the system of its target
+          RELEASE_TAG=$(bash scripts/release-name.sh --tag "$TAG" --target "$HOST" --platform "$PLATFORM")
 
           echo "Downloading HOST compiler: ${HOST} from ${RELEASE_TAG}"
 
@@ -219,12 +220,13 @@ jobs:
           TARGET="${{ inputs.target }}"
           TAG="${{ needs.setup.outputs.tag }}"
           PLATFORM="${{ inputs.build-platform }}"
-          RELEASE_TAG="${TAG}-${PLATFORM}"
 
           if [ "$HOST" = "$TARGET" ]; then
             echo "TARGET is same as HOST ($TARGET), creating symlink"
             ln -s host toolchains/target
           else
+            # a cross toolchain is in the release of the system of its target
+            RELEASE_TAG=$(bash scripts/release-name.sh --tag "$TAG" --target "$TARGET" --platform "$PLATFORM")
             echo "Downloading TARGET compiler: ${TARGET} from ${RELEASE_TAG}"
 
             ASSET_NAME="${TARGET}-cross.tgz"

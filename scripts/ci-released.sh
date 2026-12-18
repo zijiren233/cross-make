@@ -1,15 +1,17 @@
 #!/bin/bash
 # Says whether the asset of a target is in its release already.
 #
-#   ci-released.sh --tag <release tag> --target <target> [--platform <platform>]
+#   ci-released.sh --tag <version> --target <target> [--platform <platform>]
 #
-# Prints released=true or released=false. The release is the tag, or the tag
-# and the platform: v1.0.0 for a native build, v1.0.0-linux-aarch64 for the
-# rest. The asset of a cross toolchain is <target>-cross.tgz or .zip, of a
-# native build <target>-native*, of clang clang-<platform>*; an asset split
-# into numbered parts counts by them. Without a tag, on a ref that is no tag,
-# nothing is released. A release that cannot be read counts as empty: the
-# target is built again and its upload replaces the asset.
+# Prints released=true or released=false. The release is the one that holds
+# the target (scripts/release-name.sh): the release of the version for clang,
+# and for a toolchain the release of its host platform and system, of the
+# native builds when there is no platform. The asset of a cross toolchain is
+# <target>-cross.tgz or .zip, of a native build <target>-native*, of clang
+# clang-<platform>*; an asset split into numbered parts counts by them.
+# Without a tag, on a ref that is no tag, nothing is released. A release
+# that cannot be read counts as empty: the target is built again and its
+# upload replaces the asset.
 set -euo pipefail
 
 REPO="${GITHUB_REPOSITORY:-}"
@@ -35,7 +37,8 @@ case "$TARGET" in
   clang) PREFIX="clang-" ;;
   *-native) PREFIX="$TARGET" ;;
 esac
-[ -z "$PLATFORM" ] || RELEASE="$TAG-$PLATFORM"
+# the release of a target depends on its system too
+RELEASE=$(bash "${0%/*}/release-name.sh" --tag "$TAG" --target "$TARGET" ${PLATFORM:+--platform "$PLATFORM"})
 
 assets=$(gh release view "$RELEASE" --repo "$REPO" --json assets --jq '.assets[].name' 2>/dev/null) || assets=""
 found=$(awk -v p="$PREFIX" 'index($0, p) == 1' <<<"$assets")
