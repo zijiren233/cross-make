@@ -115,7 +115,8 @@ stage_platform() { # stage_platform <workflow> <inputs json>
 asset_names() { # asset_names <workflow> <inputs json>
   local tag
   tag=$(jq -r '.tag // ""' <<<"$2")
-  [ -n "$tag" ] || return 0
+  # without a tag nothing is released
+  [ -n "$tag" ] || { echo '[]'; return 0; }
   case "$1" in
     native-multi.yml) gh release view "$tag" --repo "$REPO" --json assets --jq '[.assets[].name]' 2>/dev/null || echo '[]' ;;
     canadian-cross-multi.yml)
@@ -136,26 +137,37 @@ without_released() { # without_released <targets json array> <workflow> <inputs 
       | select(($assets | map(. == $t + "-cross.tgz" or . == $t + "-cross.zip" or startswith($t + "-native")) | any) | not))'
 }
 
-# The targets of a run that were neither built nor failed in a step of their
-# build: their job got no runner, did not start, or the release failed.
-again_targets() { # again_targets <targets json array>
+# What became of the targets of a run, as {again: [...], failed: [...]}. A
+# target is started again when its job got no runner, did not start, or the
+# release failed; it failed when a step of its build did, or the build ran out
+# of the six hours of a job.
+chunk_outcome() { # chunk_outcome <targets json array>
   local jobs
-  jobs=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" --paginate --slurp --jq '
-    [ .[].jobs[] | (.name | split(" / ") | last) as $last | select($last | test("^(Build|Release) "))
+  # a chunk of 31 targets has about 130 job entries: more than one page
+  if ! jobs=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" --paginate --jq '.jobs[]' 2>/dev/null); then
+    echo "::error::the jobs of run $RUN_ID could not be read"
+    return 1
+  fi
+  # gh api cannot slurp its pages: jq does it
+  jq -cs --argjson targets "$1" '
+    [ .[] | (.name | split(" / ") | last) as $last | select($last | test("^(Build|Release) "))
       | { build: ($last | startswith("Build ")),
           target: ($last | sub("^(Build|Release) "; "") | sub(" -> "; "|") | split("|") | last | sub("-native$"; "")),
           conclusion: (.conclusion // "-"),
           failed: ([.steps[]? | select(.conclusion == "failure")] | length) } ]
     | group_by(.target)
     | map({ target: .[0].target,
-            build: (map(select(.build)) | last | .conclusion),
+            build: (map(select(.build)) | last | .conclusion // "-"),
             failed: ([.[] | select(.build and .failed > 0)] | length),
-            release: (map(select(.build | not)) | last | .conclusion) })' 2>/dev/null) || jobs='[]'
-  jq -cn --argjson targets "$1" --argjson jobs "$jobs" '
-    $targets | map(. as $t | ($jobs | map(select(.target == $t)) | .[0]) as $j
-      | select($j == null
-               or ($j.build != "success" and $j.failed == 0)
-               or ($j.release == "failure" or $j.release == "cancelled" or $j.release == "timed_out")))'
+            release: (map(select(.build | not)) | last | .conclusion // "-") }) as $jobs
+    | $targets
+    | { failed: [ .[] as $t | ($jobs | map(select(.target == $t)) | .[0]) as $j
+                  | select($j != null and ($j.failed > 0 or $j.build == "timed_out")) | $t ],
+        again: [ .[] as $t | ($jobs | map(select(.target == $t)) | .[0]) as $j
+                 | select($j == null
+                          or ($j.build != "success" and $j.failed == 0 and $j.build != "timed_out")
+                          or ($j.release == "failure" or $j.release == "cancelled" or $j.release == "timed_out"))
+                 | $t ] }' <<<"$jobs"
 }
 
 # Starts a chunk run of a stage.
@@ -303,7 +315,11 @@ next)
   fi
   again='[]'
   if [ -n "$RUN_ID" ]; then
-    again=$(without_released "$(again_targets "$TARGETS")" "$WORKFLOW" "$INPUTS")
+    outcome=$(chunk_outcome "$TARGETS") || exit 1
+    failed=$(without_released "$(jq -c .failed <<<"$outcome")" "$WORKFLOW" "$INPUTS")
+    again=$(without_released "$(jq -c .again <<<"$outcome")" "$WORKFLOW" "$INPUTS")
+    # what is left alone is for people to look at
+    [ "$(jq length <<<"$failed")" -gt 0 ] && note "failed in a step, left alone: $(jq -r 'join(" ")' <<<"$failed")"
   fi
   if [ "$(jq length <<<"$again")" -gt 0 ]; then
     if [ "$RETRY" -lt "$(retry_limit "$PLATFORM")" ]; then
