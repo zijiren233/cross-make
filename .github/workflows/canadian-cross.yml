@@ -57,43 +57,14 @@ jobs:
         env:
           HOST_INPUT: ${{ inputs.host }}
         run: |
-          HOST="$HOST_INPUT"
-
-          # Extract OS and ARCH from host triplet (e.g., loongarch64-linux-musl -> linux-loongarch64)
-          if [[ "$HOST" =~ ^([^-]+)-w64-mingw32$ ]]; then
-            # Windows: x86_64-w64-mingw32 -> windows-x86_64
-            HOST_ARCH="${BASH_REMATCH[1]}"
-            HOST_OS="windows"
-          elif [[ "$HOST" =~ ^([^-]+)-unknown-(freebsd[0-9]*)$ ]]; then
-            # FreeBSD: x86_64-unknown-freebsd14 -> freebsd14-x86_64
-            HOST_ARCH="${BASH_REMATCH[1]}"
-            HOST_OS="${BASH_REMATCH[2]}"
-          elif [[ "$HOST" =~ ^([^-]+)-unknown-(netbsd[a-z]*)$ ]]; then
-            # NetBSD: x86_64-unknown-netbsd -> netbsd-x86_64
-            HOST_ARCH="${BASH_REMATCH[1]}"
-            HOST_OS="${BASH_REMATCH[2]}"
-          elif [[ "$HOST" =~ ^([^-]+)-([^-]+)-([^-]+)-([^-]+)$ ]]; then
-            # 4-part: arch-vendor-os-libc (e.g., x86_64-unknown-linux-gnu)
-            HOST_ARCH="${BASH_REMATCH[1]}"
-            HOST_OS="${BASH_REMATCH[3]}"
-          elif [[ "$HOST" =~ ^([^-]+)-([^-]+)-([^-]+)$ ]]; then
-            # 3-part: arch-os-libc (e.g., loongarch64-linux-musl)
-            HOST_ARCH="${BASH_REMATCH[1]}"
-            HOST_OS="${BASH_REMATCH[2]}"
-          else
-            HOST_ARCH=$(echo "$HOST" | cut -d- -f1)
-            HOST_OS="linux"
-          fi
-
-          RELEASE_PLATFORM="${HOST_OS}-${HOST_ARCH}"
-          echo "release_platform=${RELEASE_PLATFORM}" >> $GITHUB_OUTPUT
-          echo "Release platform: $RELEASE_PLATFORM"
+          echo "release_platform=$(./scripts/ci-chain.sh release-platform "$HOST_INPUT")" >> $GITHUB_OUTPUT
 
   chunks:
     name: Split the target list
     runs-on: ubuntu-slim
     outputs:
       chunks: ${{ steps.chunks.outputs.chunks }}
+      count: ${{ steps.chunks.outputs.count }}
     steps:
       - uses: actions/checkout@v4
 
@@ -103,32 +74,33 @@ jobs:
           count: ${{ inputs.chunks || '20' }}
           targets: ${{ inputs.targets || '' }}
 
-  # one run of canadian-cross-multi.yml per chunk, at most 20; the chunks
-  # queue in its concurrency group, so this run does not hold the jobs of the
-  # release
+  # The first chunk starts the second when it has ended, and so on
+  # (scripts/ci-chain.sh): one chunk at a time, none waiting in a queue.
   dispatch:
-    name: Start the chunks
+    name: Start the chain
     needs: [init, chunks]
     runs-on: ubuntu-slim
     steps:
       - uses: actions/checkout@v4
 
-      - name: Start one run of canadian-cross-multi.yml per chunk
+      - name: Start the first chunk
         env:
           GH_TOKEN: ${{ github.token }}
-          CHUNKS: ${{ needs.chunks.outputs.chunks }}
+          COUNT: ${{ needs.chunks.outputs.count }}
           TAG: ${{ needs.init.outputs.tag }}
           HOST: ${{ inputs.host }}
           PLATFORM: ${{ inputs.platform }}
           RELEASE_PLATFORM: ${{ needs.init.outputs.release-platform }}
+          ONLY: ${{ inputs.targets || '' }}
         run: |
-          ./scripts/ci-dispatch.sh dispatch \
+          ./scripts/ci-chain.sh start \
             --repo "${{ github.repository }}" \
             --ref "${{ github.ref }}" \
             --workflow canadian-cross-multi.yml \
             --title "canadian $PLATFORM $HOST chunk" \
-            --chunks "$CHUNKS" \
+            --count "$COUNT" \
             --input "tag=$TAG" \
             --input "host=$HOST" \
             --input "build-platform=$PLATFORM" \
-            --input "release-platform=$RELEASE_PLATFORM"
+            --input "release-platform=$RELEASE_PLATFORM" \
+            ${ONLY:+--only "$ONLY"}

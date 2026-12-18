@@ -37,6 +37,7 @@ jobs:
     runs-on: ubuntu-slim
     outputs:
       chunks: ${{ steps.chunks.outputs.chunks }}
+      count: ${{ steps.chunks.outputs.count }}
     steps:
       - uses: actions/checkout@v4
 
@@ -46,10 +47,10 @@ jobs:
           count: ${{ inputs.chunks || '20' }}
           targets: ${{ inputs.targets || '' }}
 
-  # one run of native-multi.yml per chunk, at most 20; the chunks queue in
-  # its concurrency group, so this run does not hold the jobs of the release
+  # The first chunk starts the second when it has ended, and so on
+  # (scripts/ci-chain.sh): one chunk at a time, none waiting in a queue.
   dispatch:
-    name: Start the chunks
+    name: Start the chain
     needs: chunks
     runs-on: ubuntu-slim
     steps:
@@ -61,18 +62,20 @@ jobs:
         with:
           tag: ${{ inputs.tag }}
 
-      - name: Start one run of native-multi.yml per chunk
+      - name: Start the first chunk
         env:
           GH_TOKEN: ${{ github.token }}
-          CHUNKS: ${{ needs.chunks.outputs.chunks }}
+          COUNT: ${{ needs.chunks.outputs.count }}
           TAG: ${{ steps.tag.outputs.tag }}
           PLATFORM: ${{ inputs.platform }}
+          ONLY: ${{ inputs.targets || '' }}
         run: |
-          ./scripts/ci-dispatch.sh dispatch \
+          ./scripts/ci-chain.sh start \
             --repo "${{ github.repository }}" \
             --ref "${{ github.ref }}" \
             --workflow native-multi.yml \
             --title "native $PLATFORM chunk" \
-            --chunks "$CHUNKS" \
+            --count "$COUNT" \
             --input "tag=$TAG" \
-            --input "build-platform=$PLATFORM"
+            --input "build-platform=$PLATFORM" \
+            ${ONLY:+--only "$ONLY"}
