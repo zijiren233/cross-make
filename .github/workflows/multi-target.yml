@@ -30,6 +30,11 @@ on:
         required: false
         type: string
         default: ""
+      tag:
+        description: "Release tag (optional, defaults to current ref)"
+        required: false
+        type: string
+        default: ""
   workflow_call:
     inputs:
       name:
@@ -47,6 +52,11 @@ on:
         type: string
       extra-build-flags:
         description: "Extra flags for build.sh"
+        required: false
+        type: string
+        default: ""
+      tag:
+        description: "Release tag (optional, defaults to current ref)"
         required: false
         type: string
         default: ""
@@ -165,5 +175,6 @@ jobs:
       target: ${{ matrix.targets }}
       platform: ${{ inputs.platform }}
       extra-build-flags: ${{ inputs.extra-build-flags }}
+      tag: ${{ inputs.tag }}
       sources-cache-key: ${{ needs.cache-key.outputs.key }}
       sources-artifact: ${{ needs.cache-key.outputs.key }}
