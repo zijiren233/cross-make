@@ -3,9 +3,12 @@
 #
 #   release-name.sh --tag <version> --target <target> [--platform <platform>]
 #   release-name.sh --tag <version> [--platform <platform>]   with targets on stdin
+#   release-name.sh platforms
 #
 # With a target it prints the release tag. With the targets on stdin, one
-# per line, it prints "<target> <release tag>" for each.
+# per line, it prints "<target> <release tag>" for each. platforms prints
+# the host platforms of a release: those of the starters that a tag push
+# runs, the release platforms of the Canadian hosts, and native.
 #
 # The release of a version holds the clang packages: <version>. The
 # toolchains that run on a host platform are spread over the releases of
@@ -55,6 +58,28 @@ release_name() {
   fi
   echo "$base${class:+-$class}"
 }
+
+# The host platforms of a release: those of the starters that a tag push
+# runs, the release platforms of the Canadian hosts, and native.
+host_platforms() {
+  local f host
+  local workflows="${0%/*}/../.github/workflows"
+  for f in "$workflows"/build-on-*.yml; do
+    # the clang starter covers five platforms, none of them its own
+    if [ "$(yq '.on.push.tags[0] // ""' "$f")" != "" ] && [ "${f##*/}" != "build-on-clang.yml" ]; then
+      basename "$f" .yml | sed 's/^build-on-//'
+    fi
+  done
+  for host in $(yq '.env.DEFAULT_HOSTS // ""' "$workflows/build-on-linux-aarch64.yml"); do
+    "${0%/*}"/ci-chain.sh release-platform "$host"
+  done
+  echo native
+}
+
+if [ "${1:-}" = platforms ]; then
+  host_platforms
+  exit 0
+fi
 
 TAG="" TARGET="" PLATFORM=""
 while [ $# -gt 0 ]; do

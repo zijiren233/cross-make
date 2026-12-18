@@ -12,7 +12,6 @@ set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TARGETS_FILE="${SCRIPT_DIR}/targets.yaml"
-WORKFLOWS="${SCRIPT_DIR}/../.github/workflows"
 RELEASE="${1:?release tag}"
 REPO="${GITHUB_REPOSITORY:-}"
 
@@ -51,22 +50,6 @@ if [[ "$RELEASE" =~ ^(.*-(linux-[a-z0-9_]+|darwin-[a-z0-9_]+|windows-[a-z0-9_]+|
 else
   VERSION=$RELEASE
 fi
-
-# The host platforms of a release: those of the starters that a tag push
-# runs, and the release platforms of the Canadian hosts.
-host_platforms() {
-  local f host
-  for f in "$WORKFLOWS"/build-on-*.yml; do
-    # the clang starter covers five platforms, none of them its own
-    if [ "$(yq '.on.push.tags[0] // ""' "$f")" != "" ] && [ "${f##*/}" != "build-on-clang.yml" ]; then
-      basename "$f" .yml | sed 's/^build-on-//'
-    fi
-  done
-  for host in $(yq '.env.DEFAULT_HOSTS // ""' "$WORKFLOWS/build-on-linux-aarch64.yml"); do
-    "$SCRIPT_DIR/ci-chain.sh" release-platform "$host"
-  done
-  echo native
-}
 
 glibc_versions() {
   jq -r '[.targets[] | select((.ID // "") | test("-[0-9]+\\.[0-9]+$")) | .ID | sub("^.*-"; "")] | unique | join(", ")' <<<"$DATA"
@@ -166,7 +149,7 @@ where_section() {
   echo ""
   echo "| Host platform | Default glibc | Other systems |"
   echo "|---------------|---------------|---------------|"
-  for platform in $(host_platforms | sort -u); do
+  for platform in $("$SCRIPT_DIR/release-name.sh" platforms | sort -u); do
     p="$VERSION-$platform"
     echo "| $(host_words "$platform") | $(link "$p") | \`-glibc-<version>\`, $(link "$p-musl"), $(link "$p-mingw"), $(link "$p-freebsd"), $(link "$p-netbsd") |"
   done
