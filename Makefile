@@ -361,7 +361,7 @@ musl-git-%:
 	rm -rf $@.tmp
 	git clone $(MUSL_REPO) $@.tmp
 	cd $@.tmp && git reset --hard $(patsubst musl-git-%,%,$@) && git fsck
-	test ! -d patches/$@ || cat $(wildcard patches/$@/*) | ( cd $@.tmp && patch -p1 )
+	test ! -d patches/$@ || cat $(call patch_files,$@) | ( cd $@.tmp && patch -p1 )
 	mv $@.tmp $@
 
 $(ORIG_DIR)/%.orig: $(SOURCES)/%.tar.gz
@@ -389,6 +389,11 @@ define find_and_prefix
 $(addprefix $(SOURCES)/,$(notdir $(wildcard hashes/\$1*.sha1)))
 endef
 
+# The files of a patch stream apply in the byte order of their names.  The
+# sort of $(wildcard) follows the collation of the locale, and under a UTF-8
+# locale the tracker comes before the standalone files, whose hunks then fail.
+patch_files = $(addprefix patches/$(1)/,$(shell LC_ALL=C ls patches/$(1) 2>/dev/null))
+
 # Force symlink mode for large source trees (saves memory)
 linux-%: COWPATCH_EXTRACT = -I
 # Direct link mode for binary-only targets (no patching needed)
@@ -403,15 +408,15 @@ netbsd-%: COWPATCH_EXTRACT = -l
 	( cd $@.tmp && $(COWPATCH) $(COWPATCH_EXTRACT) $< )
 	if [ -d patches/$@ ] && [ -n "$(shell find patches/$@ -type f)" ]; then \
 		if [ -n "$(findstring mingw,$(TARGET))" ]; then \
-			cat $(filter-out %-musl.diff %-gnu.diff %-freebsd.diff %-netbsd.diff %-nonmingw.diff,$(wildcard patches/$@/*)) | ( cd $@.tmp && $(COWPATCH) -p1 ); \
+			cat $(filter-out %-musl.diff %-gnu.diff %-freebsd.diff %-netbsd.diff %-nonmingw.diff,$(call patch_files,$@)) | ( cd $@.tmp && $(COWPATCH) -p1 ); \
 		elif [ -n "$(findstring freebsd,$(TARGET))" ]; then \
-			cat $(filter-out %-mingw.diff %-gnu.diff %-musl.diff %-netbsd.diff %-nofreebsd.diff,$(wildcard patches/$@/*)) | ( cd $@.tmp && $(COWPATCH) -p1 ); \
+			cat $(filter-out %-mingw.diff %-gnu.diff %-musl.diff %-netbsd.diff %-nofreebsd.diff,$(call patch_files,$@)) | ( cd $@.tmp && $(COWPATCH) -p1 ); \
 		elif [ -n "$(findstring netbsd,$(TARGET))" ]; then \
-			cat $(filter-out %-mingw.diff %-gnu.diff %-musl.diff %-freebsd.diff %-nonetbsd.diff,$(wildcard patches/$@/*)) | ( cd $@.tmp && $(COWPATCH) -p1 ); \
+			cat $(filter-out %-mingw.diff %-gnu.diff %-musl.diff %-freebsd.diff %-nonetbsd.diff,$(call patch_files,$@)) | ( cd $@.tmp && $(COWPATCH) -p1 ); \
 		elif [ -n "$(findstring musl,$(TARGET))" ]; then \
-			cat $(filter-out %-mingw.diff %-gnu.diff %-freebsd.diff %-netbsd.diff %-nonmusl.diff,$(wildcard patches/$@/*)) | ( cd $@.tmp && $(COWPATCH) -p1 ); \
+			cat $(filter-out %-mingw.diff %-gnu.diff %-freebsd.diff %-netbsd.diff %-nonmusl.diff,$(call patch_files,$@)) | ( cd $@.tmp && $(COWPATCH) -p1 ); \
 		else \
-			cat $(filter-out %-mingw.diff %-musl.diff %-freebsd.diff %-netbsd.diff %-nongnu.diff,$(wildcard patches/$@/*)) | ( cd $@.tmp && $(COWPATCH) -p1 ); \
+			cat $(filter-out %-mingw.diff %-musl.diff %-freebsd.diff %-netbsd.diff %-nongnu.diff,$(call patch_files,$@)) | ( cd $@.tmp && $(COWPATCH) -p1 ); \
 		fi \
 	fi
 	( cd $@.tmp && find -L . -name config.sub -type f -exec cp -f $(SOURCES)/config.sub {} \; -exec chmod +x {} \; )

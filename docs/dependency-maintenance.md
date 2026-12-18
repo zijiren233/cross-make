@@ -792,7 +792,7 @@ Extraction is chosen by extension: `.tar.gz`, `.tar.bz2` and `.tar.xz` have rule
 
 ### 7.3 Patch application
 
-For every component, the Makefile extracts the archive, then applies all files of `patches/<component>-<version>/` in one run of `patch -p1`. The files are concatenated in the byte order of their names.
+For every component, the Makefile extracts the archive, then applies all files of `patches/<component>-<version>/` in one run of `patch -p1`. The files are concatenated in the byte order of their names. The Makefile lists them with `ls` under `LC_ALL=C` for that: the sort of `$(wildcard)` follows the collation of the locale, and under the UTF-8 locale of a macOS runner the tracker came before the standalone files, whose changes its hunks expect.
 
 | Target | Left out |
 |---|---|
@@ -848,6 +848,7 @@ What the workflows require:
 - A job ends after six hours. `after-cross` of `build-on-linux-aarch64.yml` waits for the cross chunks and, near its end, starts the workflow again with `resume=true` to go on waiting. It runs when the dispatch job has started every chunk; a chunk that could not be started is started by running that job again.
 - Release assets are limited to 2 GiB each; `release.yml` splits larger files. The `debug-run-id` input of `single-target.yml` reuses the artifact of an earlier run instead of rebuilding.
 - `darwin-x86_64` is not built since 2026-12-18. On the Intel image Homebrew pours no bottle for a formula that was updated since it stopped building for x86_64: the dependency step built 23 formulae from source, `gcc@16` for one hour and 44 minutes, and ended after three hours in a `brew link` conflict of the `python@3.15` that `yq` pulls in. The Intel runners are announced to go away in 2027. `build-on-darwin-x86_64.yml` is gone, the platform is out of the choice lists, and the host table of `scripts/generate-release-notes.sh` names macOS as `aarch64`. A tag pushed before that date carries the workflow; the chunks it started at such a tag are cancelled by hand.
+- The macOS runners work under a UTF-8 locale, the Linux containers under C. The Makefile lists a patch stream in byte order, whatever the locale (section 7.3).
 
 ## 8. Troubleshooting
 
@@ -910,6 +911,8 @@ Each entry is a symptom, its cause, and what to do.
 **`Undefined symbols for architecture arm64: "_host_hooks"` while linking `xgcc` or `lto1`.** The version's patch directory has no aarch64 Darwin host. Up to GCC 11.5 it comes from a patch file (section 6.3); GCC 12 has it.
 
 **`undefined reference to 'pthread_cond_clockwait'` from `libstdc++.so` while a C++ program of `riscv32-linux-gnu` or `riscv32-linux-gnu-2.33` is linked without `-pthread`, or the C++ smoke test of one of them fails with it.** `libstdc++.so` of GCC 16 holds a strong reference to the function for a target without futex, and glibc before 2.34 keeps it in libpthread. The patch is `patches/gcc-16.2.0/libstdc-weak-pthread-cond-clockwait.diff` (section 6.3); a toolchain built without it has to be rebuilt. A statically linked program of such a target that waits on an atomic links libpthread whole.
+
+**Every build on a macOS host stops in the patch step, with `Hunk #1 FAILED` under a `patching file libstdc++-v3/include/std/bitset` line of the GCC tracker.** The host sorts file names by the collation of its locale, which puts the tracker before the standalone files of the same commits, and the hunks of the tracker expect their changes. The Makefile lists the stream in byte order since 2026-12-18 (section 7.3). A tag pushed before carries the old Makefile: start its chunks again from a branch with `tag=<tag>` (section 7.6).
 
 **`macro 'toupper' passed 2 arguments, but takes just 1` in `bits/locale_facets.h` while building GCC 11.2 to 14.3.** The libstdc++ of the host compiler reaches `<locale_facets.h>` through `<memory>`, as libstdc++ 16 does. The `build-…safe-ctype…diff` files of the version belong in the patch directory (section 6.3).
 
