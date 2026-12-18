@@ -30,6 +30,11 @@ on:
         required: false
         type: string
         default: ""
+      force:
+        description: "Build and release every target of the chain, those in the release already too"
+        required: false
+        type: boolean
+        default: false
 
 # starting the chunks needs actions: write; they release by themselves
 permissions:
@@ -92,7 +97,12 @@ jobs:
           PLATFORM: ${{ inputs.platform }}
           RELEASE_PLATFORM: ${{ needs.init.outputs.release-platform }}
           ONLY: ${{ inputs.targets || '' }}
+          FORCE_INPUT: ${{ inputs.force }}
         run: |
+          FORCE=()
+          if [ "$FORCE_INPUT" = "true" ]; then
+            FORCE=(--input "force=true")
+          fi
           ./scripts/ci-chain.sh start \
             --repo "${{ github.repository }}" \
             --ref "${{ github.ref }}" \
@@ -103,4 +113,5 @@ jobs:
             --input "host=$HOST" \
             --input "build-platform=$PLATFORM" \
             --input "release-platform=$RELEASE_PLATFORM" \
-            ${ONLY:+--only "$ONLY"}
+            ${ONLY:+--only "$ONLY"} \
+            "${FORCE[@]}"

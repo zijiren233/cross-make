@@ -24,7 +24,10 @@
 # A stage is "<workflow file>:<name>=<value>;<name>=<value>", stages are
 # separated by ">". A run carries the stages that follow it in its input
 # `chain`. Targets whose asset is in the release of the tag are skipped
-# everywhere, so a chain that broke is continued by starting it again.
+# everywhere, so a chain that broke is continued by starting it again. The
+# jobs of a chunk check the release by themselves (scripts/ci-released.sh);
+# the input `force` makes a chain build and release what is in the release
+# already.
 set -euo pipefail
 
 REPO="${GITHUB_REPOSITORY:-}"
@@ -128,9 +131,14 @@ asset_names() { # asset_names <workflow> <inputs json>
   esac
 }
 
-# The targets without those whose asset is in the release.
+# The targets without those whose asset is in the release. A forced run keeps
+# them all: the jobs of the chunk build what is released again.
 without_released() { # without_released <targets json array> <workflow> <inputs json>
   local assets
+  if [ "$(jq -r '.force // ""' <<<"$3")" = "true" ]; then
+    jq -c . <<<"$1"
+    return
+  fi
   assets=$(asset_names "$2" "$3")
   jq -cn --argjson targets "$1" --argjson assets "$assets" '
     $targets | map(. as $t
@@ -140,7 +148,8 @@ without_released() { # without_released <targets json array> <workflow> <inputs 
 # What became of the targets of a run, as {again: [...], failed: [...]}. A
 # target is started again when its job got no runner, did not start, or the
 # release failed; it failed when a step of its build did, or the build ran out
-# of the six hours of a job.
+# of the six hours of a job. A build that was skipped because its asset is in
+# the release counts as done.
 chunk_outcome() { # chunk_outcome <targets json array>
   local jobs
   # a chunk of 31 targets has about 130 job entries: more than one page
@@ -150,22 +159,24 @@ chunk_outcome() { # chunk_outcome <targets json array>
   fi
   # gh api cannot slurp its pages: jq does it
   jq -cs --argjson targets "$1" '
-    [ .[] | (.name | split(" / ") | last) as $last | select($last | test("^(Build|Release) "))
-      | { build: ($last | startswith("Build ")),
-          target: ($last | sub("^(Build|Release) "; "") | sub(" -> "; "|") | split("|") | last | sub("-native$"; "")),
+    [ .[] | (.name | split(" / ") | last) as $last | select($last | test("^(Build|Release|Setup) "))
+      | { kind: ($last | split(" ")[0]),
+          target: ($last | sub("^(Build|Release|Setup) "; "") | sub(" -> "; "|") | split("|") | last | sub("-native$"; "")),
           conclusion: (.conclusion // "-"),
           failed: ([.steps[]? | select(.conclusion == "failure")] | length) } ]
     | group_by(.target)
     | map({ target: .[0].target,
-            build: (map(select(.build)) | last | .conclusion // "-"),
-            failed: ([.[] | select(.build and .failed > 0)] | length),
-            release: (map(select(.build | not)) | last | .conclusion // "-") }) as $jobs
+            setup: (map(select(.kind == "Setup")) | last | .conclusion // "-"),
+            build: (map(select(.kind == "Build")) | last | .conclusion // "-"),
+            failed: ([.[] | select(.kind == "Build" and .failed > 0)] | length),
+            release: (map(select(.kind == "Release")) | last | .conclusion // "-") }) as $jobs
     | $targets
     | { failed: [ .[] as $t | ($jobs | map(select(.target == $t)) | .[0]) as $j
                   | select($j != null and ($j.failed > 0 or $j.build == "timed_out")) | $t ],
         again: [ .[] as $t | ($jobs | map(select(.target == $t)) | .[0]) as $j
                  | select($j == null
-                          or ($j.build != "success" and $j.failed == 0 and $j.build != "timed_out")
+                          or ($j.build == "skipped" and $j.setup != "success")
+                          or ($j.build != "success" and $j.build != "skipped" and $j.failed == 0 and $j.build != "timed_out")
                           or ($j.release == "failure" or $j.release == "cancelled" or $j.release == "timed_out"))
                  | $t ] }' <<<"$jobs"
 }
@@ -218,7 +229,7 @@ parse_stage() {
 # stage on, through the stages of <after>.
 follow() { # follow <workflow> <title> <count> <only> <first> <after> <inputs json>
   local workflow=$1 title=$2 count=$3 only=$4 first=$5 after=$6 inputs=$7
-  local chunks j targets stage tag
+  local chunks j targets stage key value
   while :; do
     # a list that cannot be split ends the job with an error: nothing is skipped
     chunks=$(./scripts/ci-dispatch.sh chunks --count "$count" ${only:+--only "$only"})
@@ -240,11 +251,13 @@ follow() { # follow <workflow> <title> <count> <only> <first> <after> <inputs js
     parse_stage "$stage"
     workflow=$S_WORKFLOW count=$S_COUNT only=$S_ONLY
     inputs=$S_INPUTS
-    # the tag goes along to every stage that names none
-    if [ "$(jq -r '.tag // ""' <<<"$inputs")" = "" ]; then
-      tag=$(jq -r '.tag // ""' <<<"$7")
-      [ -n "$tag" ] && inputs=$(add_input "$inputs" "tag=$tag")
-    fi
+    # the tag and the force flag go along to every stage that names none
+    for key in tag force; do
+      if [ "$(jq -r --arg k "$key" '.[$k] // ""' <<<"$inputs")" = "" ]; then
+        value=$(jq -r --arg k "$key" '.[$k] // ""' <<<"$7")
+        if [ -n "$value" ]; then inputs=$(add_input "$inputs" "$key=$value"); fi
+      fi
+    done
     title=$(stage_title "$workflow" "$inputs")
     first=1
   done

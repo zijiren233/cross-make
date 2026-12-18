@@ -36,6 +36,11 @@ on:
         required: false
         type: string
         default: ""
+      force:
+        description: "Build and release the target although its asset is in the release already"
+        required: false
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       tag:
@@ -68,6 +73,11 @@ on:
         required: false
         type: string
         default: ""
+      force:
+        description: "Build and release the target although its asset is in the release already"
+        required: false
+        type: boolean
+        default: false
 
 # explicit grant: org default token is read-only and called workflows cannot elevate
 permissions:
@@ -84,6 +94,7 @@ jobs:
       sources-cache-key: ${{ inputs.sources-cache-key || steps.cache-key.outputs.key }}
       sources-artifact: ${{ inputs.sources-artifact }}
       tag: ${{ steps.tag.outputs.tag }}
+      released: ${{ steps.released.outputs.released }}
     steps:
       - uses: actions/checkout@v4
 
@@ -92,6 +103,17 @@ jobs:
         uses: ./.github/actions/resolve-tag
         with:
           tag: ${{ inputs.tag }}
+
+      # What is in the release of the tag already is not built again, unless
+      # the run is forced
+      - name: Check the release
+        id: released
+        if: inputs.force != true
+        uses: ./.github/actions/check-release
+        with:
+          tag: ${{ steps.tag.outputs.tag }}
+          platform: ${{ inputs.release-platform }}
+          target: ${{ inputs.target }}
 
       - name: Install yq
         if: inputs.sources-cache-key == ''
@@ -126,6 +148,7 @@ jobs:
   build:
     name: Build ${{ inputs.host }} -> ${{ inputs.target }}
     needs: setup
+    if: needs.setup.outputs.released != 'true'
     runs-on: ${{ needs.setup.outputs.runs-on }}
     steps:
       - uses: actions/checkout@v4

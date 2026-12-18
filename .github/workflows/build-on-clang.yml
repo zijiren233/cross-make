@@ -13,6 +13,11 @@ on:
         required: false
         type: string
         default: ""
+      force:
+        description: "Build and release clang although its asset is in the release already"
+        required: false
+        type: boolean
+        default: false
   push:
     tags:
       # Only match version tags like v1.0.0, exclude release tags with suffix like v1.0.0-musl-linux-x86_64
@@ -63,10 +68,15 @@ jobs:
           else
             REF="${{ github.ref }}"
           fi
+          FORCE=()
+          if [ "${{ inputs.force }}" = "true" ]; then
+            FORCE=(-f force=true)
+          fi
           gh workflow run single-target.yml \
             --repo "${{ github.repository }}" \
             --ref "$REF" \
             -f target=clang \
             -f platform="${{ matrix.platform }}" \
-            -f tag="${{ inputs.tag }}"
+            -f tag="${{ inputs.tag }}" \
+            "${FORCE[@]}"
           echo "Dispatched clang for ${{ matrix.platform }} (ref=$REF tag=${{ inputs.tag }})"
