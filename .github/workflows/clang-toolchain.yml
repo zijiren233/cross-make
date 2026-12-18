@@ -11,7 +11,6 @@ on:
           - linux-x86_64
           - linux-aarch64
           - darwin-aarch64
-          - darwin-x86_64
       extra-build-flags:
         description: "Extra flags for build.sh"
         required: false
@@ -83,9 +82,6 @@ jobs:
               ;;
             darwin-aarch64)
               echo "runs-on=macos-26" >> $GITHUB_OUTPUT
-              ;;
-            darwin-x86_64)
-              echo "runs-on=macos-26-intel" >> $GITHUB_OUTPUT
               ;;
           esac
 
