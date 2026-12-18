@@ -32,6 +32,26 @@ on:
         description: "Release platform (derived from HOST)"
         required: true
         type: string
+      chunk:
+        description: 'Place of this run in its stage, "<i>/<n>"; empty outside a chain'
+        required: false
+        type: string
+        default: ""
+      chain:
+        description: 'The stages that follow this one, "<workflow>:<name>=<value>;..." separated by ">"'
+        required: false
+        type: string
+        default: ""
+      only:
+        description: 'The targets of the stage (JSON array or space-separated names); empty for all of targets.yaml'
+        required: false
+        type: string
+        default: ""
+      retry:
+        description: "How often the targets of this chunk were started again already"
+        required: false
+        type: string
+        default: "0"
   workflow_call:
     inputs:
       name:
@@ -59,11 +79,31 @@ on:
         description: "Release platform"
         required: true
         type: string
+      chunk:
+        description: 'Place of this run in its stage, "<i>/<n>"; empty outside a chain'
+        required: false
+        type: string
+        default: ""
+      chain:
+        description: 'The stages that follow this one, "<workflow>:<name>=<value>;..." separated by ">"'
+        required: false
+        type: string
+        default: ""
+      only:
+        description: "The targets of the stage; empty for all of targets.yaml"
+        required: false
+        type: string
+        default: ""
+      retry:
+        description: "How often the targets of this chunk were started again already"
+        required: false
+        type: string
+        default: "0"
 
-# One run at a time per build platform, host and ref; the other chunks of a
-# release wait here. queue: max keeps up to 100 waiting runs instead of
-# replacing the pending one. The host is part of the group: the nine hosts of
-# a release would otherwise share one queue with 180 runs.
+# One run at a time per build platform, host and ref. A chain starts the next
+# chunk once the last one has ended, so only a run started again by hand
+# waits here. queue: max keeps up to 100 waiting runs instead of replacing
+# the pending one.
 concurrency:
   group: canadian-cross-multi-${{ inputs.build-platform }}-${{ inputs.host }}-${{ github.ref_name }}
   queue: max
@@ -182,3 +222,46 @@ jobs:
       sources-cache-key: ${{ needs.cache-key.outputs.key }}
       sources-artifact: ${{ needs.cache-key.outputs.key }}
     secrets: inherit
+
+  # Starts the run that follows once every target of this chunk has ended:
+  # this chunk again when targets got no run, then the next chunk, then the
+  # first chunk of the next stage (scripts/ci-chain.sh). A failed build does
+  # not hold the chain up.
+  handover:
+    name: Start the next run
+    needs: [cache-key, sources, build-and-release]
+    if: ${{ !cancelled() && inputs.chunk != '' }}
+    runs-on: ubuntu-slim
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start the run that follows
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHUNK: ${{ inputs.chunk }}
+          CHAIN: ${{ inputs.chain }}
+          ONLY: ${{ inputs.only }}
+          RETRY: ${{ inputs.retry }}
+          TARGETS: ${{ inputs.targets }}
+          TAG: ${{ inputs.tag }}
+          HOST: ${{ inputs.host }}
+          BUILD_PLATFORM: ${{ inputs.build-platform }}
+          RELEASE_PLATFORM: ${{ inputs.release-platform }}
+        run: |
+          ./scripts/ci-chain.sh next \
+            --repo "${{ github.repository }}" \
+            --workflow canadian-cross-multi.yml \
+            --title "canadian $BUILD_PLATFORM $HOST chunk" \
+            --platform "$BUILD_PLATFORM" \
+            --chunk "$CHUNK" \
+            --targets "$TARGETS" \
+            --only "$ONLY" \
+            --after "$CHAIN" \
+            --retry "$RETRY" \
+            --input "tag=$TAG" \
+            --input "host=$HOST" \
+            --input "build-platform=$BUILD_PLATFORM" \
+            --input "release-platform=$RELEASE_PLATFORM"

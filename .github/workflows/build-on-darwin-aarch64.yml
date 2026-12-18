@@ -3,6 +3,11 @@ name: build-on-darwin-aarch64
 on:
   workflow_dispatch:
     inputs:
+      tag:
+        description: "Release tag (optional, defaults to current ref)"
+        required: false
+        type: string
+        default: ""
       chunks:
         description: "Number of runs of multi-target.yml to split the target list into"
         required: false
@@ -37,6 +42,7 @@ jobs:
     runs-on: ubuntu-slim
     outputs:
       chunks: ${{ steps.chunks.outputs.chunks }}
+      count: ${{ steps.chunks.outputs.count }}
     steps:
       - uses: actions/checkout@v4
 
@@ -46,30 +52,34 @@ jobs:
           count: ${{ inputs.chunks || '20' }}
           targets: ${{ inputs.targets || '' }}
 
-  # one run of multi-target.yml per chunk, at most 20; the chunks queue in
-  # its concurrency group, so this run does not hold the jobs of the release
+  # The first chunk starts the second when it has ended, and so on
+  # (scripts/ci-chain.sh): one chunk at a time, none waiting in a queue.
   dispatch:
-    name: Start the chunks
+    name: Start the chain
     needs: chunks
     runs-on: ubuntu-slim
     steps:
       - uses: actions/checkout@v4
 
-      - name: Start one run of multi-target.yml per chunk
+      - name: Start the first chunk
         env:
           GH_TOKEN: ${{ github.token }}
-          CHUNKS: ${{ needs.chunks.outputs.chunks }}
+          COUNT: ${{ needs.chunks.outputs.count }}
+          TAG: ${{ inputs.tag }}
+          ONLY: ${{ inputs.targets || '' }}
           EXTRA_BUILD_FLAGS: ${{ inputs.extra-build-flags }}
         run: |
           EXTRA=()
           if [ -n "$EXTRA_BUILD_FLAGS" ]; then
             EXTRA=(--input "extra-build-flags=$EXTRA_BUILD_FLAGS")
           fi
-          ./scripts/ci-dispatch.sh dispatch \
+          ./scripts/ci-chain.sh start \
             --repo "${{ github.repository }}" \
             --ref "${{ github.ref }}" \
             --workflow multi-target.yml \
             --title "darwin-aarch64 chunk" \
-            --chunks "$CHUNKS" \
+            --count "$COUNT" \
             --input "platform=darwin-aarch64" \
+            --input "tag=$TAG" \
+            ${ONLY:+--only "$ONLY"} \
             "${EXTRA[@]}"

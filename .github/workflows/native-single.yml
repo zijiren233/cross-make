@@ -236,7 +236,7 @@ jobs:
   release:
     name: Release ${{ inputs.target }}-native
     needs: [setup, build]
-    if: startsWith(github.ref, 'refs/tags/')
+    if: ${{ startsWith(github.ref, 'refs/tags/') || inputs.tag != '' }}
     uses: ./.github/workflows/release.yml
     with:
       target: ${{ inputs.target }}-native

@@ -1,35 +1,28 @@
 #!/bin/bash
-# Fans a release out into runs of a chunk workflow.
+# Splits a release into chunks, and starts every chunk of a stage at once.
 #
 #   ci-dispatch.sh chunks   --count 20 [--only "<targets>"]
 #   ci-dispatch.sh dispatch --workflow multi-target.yml --title "linux-x86_64 chunk" \
 #                          --chunks "$CHUNKS" [--input name=value] [--inputs-json '{}']
-#   ci-dispatch.sh wait     --workflow multi-target.yml --title "linux-x86_64 chunk" \
-#                          --then '[{"workflow": "native.yml", "inputs": {"tag": "v1"}}]' \
-#                          --self build-on-linux-aarch64.yml --self-input resume=true
 #
 # chunks   prints the target list of targets.yaml as a JSON array of equally
 #          sized chunks, at most --count of them.
-# dispatch starts one run of the chunk workflow per chunk. A chunk whose run
-#          is queued or running, or ended in success, is left alone; a failed
-#          one gets its failed jobs re-run.
-# wait     polls the chunk workflow until no run of this wave is left, then
-#          triggers the workflows of --then. Near the end of --budget it
-#          triggers --self with the same inputs instead and leaves the waiting
-#          to that run.
+# dispatch starts one run of the chunk workflow per chunk, all at once. A
+#          chunk whose run is queued or running, or ended in success, is left
+#          alone; a failed one gets its failed jobs re-run.
 #
+# A release runs its chunks one after the other (scripts/ci-chain.sh); this
+# starts them all at once, for a stage that has to be repeated quickly.
 # The title of a chunk run is "<title> <i>/<n>", with i counted from 1.
 set -euo pipefail
 
 REPO="${GITHUB_REPOSITORY:-}"
 REF="${GITHUB_REF:-}"
 TARGETS_YAML=scripts/targets.yaml
-POLL=60
-BUDGET=18900
 MAX_QUEUED=100
 
 Usage() {
-  sed -n '/^# Fans/,/^# The title/p' "$0" | sed -e 's/^# \{0,1\}//' >&2
+  sed -n '/^# Splits a release/,/^# The title/p' "$0" | sed -e 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -243,67 +236,6 @@ dispatch)
   output "started=$started"
   output "failed=$failed"
   [ "$failed" -eq 0 ]
-  ;;
-
-wait)
-  WORKFLOW="" TITLE="" THEN="[]" SELF="" SELF_INPUTS="{}"
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --repo) REPO="$2"; shift 2 ;;
-      --ref) REF="$2"; shift 2 ;;
-      --workflow) WORKFLOW="$2"; shift 2 ;;
-      --title) TITLE="$2"; shift 2 ;;
-      --then) THEN="$2"; shift 2 ;;
-      --self) SELF="$2"; shift 2 ;;
-      --self-input) SELF_INPUTS=$(add_input "$SELF_INPUTS" "$2"); shift 2 ;;
-      --poll) POLL="$2"; shift 2 ;;
-      --budget) BUDGET="$2"; shift 2 ;;
-      *) echo "unknown option $1" >&2; Usage ;;
-    esac
-  done
-  [ -n "$WORKFLOW" ] && [ -n "$TITLE" ] && [ -n "$REF" ] && [ -n "$REPO" ] || Usage
-  deadline=$(( $(date +%s) + BUDGET ))
-  outages=0
-  while :; do
-    if list_runs "$WORKFLOW"; then
-      outages=0
-      active=$(active_count "$TITLE")
-    else
-      outages=$((outages + 1))
-      active=-1
-      if [ "$outages" -ge 10 ]; then
-        echo "::error::the runs of $WORKFLOW could not be listed $outages times"
-        exit 1
-      fi
-    fi
-    if [ "$active" -eq 0 ]; then
-      echo "no run of $TITLE is left"
-      failed=0
-      while IFS= read -r next; do
-        workflow=$(jq -r .workflow <<<"$next")
-        if trigger "$workflow" "$REF" "$(jq -c .inputs <<<"$next")"; then
-          note "- $workflow started"
-        else
-          failed=$((failed + 1)); note "- $workflow not started"
-        fi
-      done < <(jq -c '.[]' <<<"$THEN")
-      [ "$failed" -eq 0 ]
-      exit
-    fi
-    now=$(date +%s)
-    if [ "$now" -ge "$deadline" ]; then
-      if [ -n "$SELF" ]; then
-        trigger "$SELF" "$REF" "$SELF_INPUTS" \
-          || { echo "::error::$SELF could not be triggered to keep waiting"; exit 1; }
-        note "runs of $TITLE are still active: $SELF goes on waiting"
-        exit 0
-      fi
-      echo "::error::$active runs of $TITLE are still active after $BUDGET seconds"
-      exit 1
-    fi
-    echo "$active runs of $TITLE active, $(( (deadline - now) / 60 )) minutes left"
-    sleep "$POLL"
-  done
   ;;
 
 *)
