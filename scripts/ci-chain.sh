@@ -170,6 +170,15 @@ chunk_outcome() { # chunk_outcome <targets json array>
                  | $t ] }' <<<"$jobs"
 }
 
+# A run at a tag releases into that tag.
+with_ref_tag() { # with_ref_tag <inputs json>
+  if [ "$(jq -r '.tag // ""' <<<"$1")" = "" ] && [[ "$REF" == refs/tags/* ]]; then
+    add_input "$1" "tag=${REF#refs/tags/}"
+  else
+    jq -c . <<<"$1"
+  fi
+}
+
 # Starts a chunk run of a stage.
 start_run() { # start_run <workflow> <name> <targets json> <chunk> <retry> <after> <only> <inputs json>
   local inputs n
@@ -286,7 +295,7 @@ start)
     esac
   done
   [ -n "$WORKFLOW" ] && [ -n "$TITLE" ] && [ -n "$COUNT" ] && [ -n "$REF" ] && [ -n "$REPO" ] || Usage
-  follow "$WORKFLOW" "$TITLE" "$COUNT" "$ONLY" 1 "$AFTER" "$INPUTS"
+  follow "$WORKFLOW" "$TITLE" "$COUNT" "$ONLY" 1 "$AFTER" "$(with_ref_tag "$INPUTS")"
   ;;
 
 next)
@@ -310,9 +319,7 @@ next)
   [ -n "$WORKFLOW" ] && [ -n "$TITLE" ] && [ -n "$CHUNK" ] && [ -n "$TARGETS" ] && [ -n "$REF" ] && [ -n "$REPO" ] || Usage
   [[ "$CHUNK" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || { echo "::error::the chunk is \"<i>/<n>\", not '$CHUNK'"; exit 1; }
   # a run at a tag releases into that tag
-  if [ "$(jq -r '.tag // ""' <<<"$INPUTS")" = "" ] && [[ "$REF" == refs/tags/* ]]; then
-    INPUTS=$(add_input "$INPUTS" "tag=${REF#refs/tags/}")
-  fi
+  INPUTS=$(with_ref_tag "$INPUTS")
   again='[]'
   if [ -n "$RUN_ID" ]; then
     outcome=$(chunk_outcome "$TARGETS") || exit 1
