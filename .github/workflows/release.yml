@@ -4,11 +4,11 @@ on:
   workflow_call:
     inputs:
       target:
-        description: "Target name (e.g., aarch64-linux-musl)"
+        description: "Target name (e.g., aarch64-linux-musl), <target>-native for a native build, clang"
         required: true
         type: string
       platform:
-        description: "Platform identifier for release tag (e.g., linux-x86_64, linux-loongarch64). Empty for native builds."
+        description: "Platform the toolchain runs on (e.g., linux-aarch64, linux-loongarch64). Empty for native builds."
         required: false
         type: string
         default: ""
@@ -54,10 +54,24 @@ jobs:
           sudo wget -qO /usr/local/bin/yq "https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64"
           sudo chmod +x /usr/local/bin/yq
 
+      # The toolchains of a version are spread over releases per host platform
+      # and system; the release of the version holds the clang packages
+      - name: Name the release
+        id: release
+        env:
+          TAG: ${{ inputs.tag }}
+          TARGET: ${{ inputs.target }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          RELEASE_TAG=$(bash scripts/release-name.sh --tag "$TAG" --target "$TARGET" ${PLATFORM:+--platform "$PLATFORM"})
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+
       - name: Generate release notes
         id: release_notes
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
-          NOTES=$(bash scripts/generate-release-notes.sh "${{ inputs.tag }}")
+          NOTES=$(bash scripts/generate-release-notes.sh "$RELEASE_TAG")
           echo "NOTES<<EOF" >> $GITHUB_OUTPUT
           echo "$NOTES" >> $GITHUB_OUTPUT
           echo "EOF" >> $GITHUB_OUTPUT
@@ -65,37 +79,26 @@ jobs:
       - name: Create or update release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
           RELEASE_NOTES: ${{ steps.release_notes.outputs.NOTES }}
         run: |
-          PLATFORM="${{ inputs.platform }}"
-
-          # Create or update base release
-          if gh release view "${{ inputs.tag }}" --repo ${{ github.repository }} &>/dev/null; then
-            gh release edit "${{ inputs.tag }}" --repo ${{ github.repository }} \
+          # the release of the version is the latest one; the others are parts of it
+          LATEST=()
+          [ "$RELEASE_TAG" = "${{ inputs.tag }}" ] || LATEST=(--latest=false)
+          if gh release view "$RELEASE_TAG" --repo ${{ github.repository }} &>/dev/null; then
+            gh release edit "$RELEASE_TAG" --repo ${{ github.repository }} \
               --notes "$RELEASE_NOTES" || true
           else
-            gh release create "${{ inputs.tag }}" --repo ${{ github.repository }} \
-              --title "${{ inputs.tag }}" \
-              --notes "$RELEASE_NOTES" || true
-          fi
-
-          # Create or update platform-specific release (only if platform is set)
-          if [ -n "$PLATFORM" ]; then
-            RELEASE_TAG="${{ inputs.tag }}-${PLATFORM}"
-            if gh release view "$RELEASE_TAG" --repo ${{ github.repository }} &>/dev/null; then
-              gh release edit "$RELEASE_TAG" --repo ${{ github.repository }} \
-                --notes "$RELEASE_NOTES" || true
-            else
-              gh release create "$RELEASE_TAG" --repo ${{ github.repository }} \
-                --title "$RELEASE_TAG" \
-                --notes "$RELEASE_NOTES" \
-                --latest=false || true
-            fi
+            gh release create "$RELEASE_TAG" --repo ${{ github.repository }} \
+              --title "$RELEASE_TAG" \
+              --notes "$RELEASE_NOTES" \
+              ${LATEST[@]+"${LATEST[@]}"} || true
           fi
 
       - name: Upload to release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
           PLATFORM="${{ inputs.platform }}"
 
@@ -108,17 +111,6 @@ jobs:
               fi
 
               echo "Uploading: $file"
-              if [[ "$file" == *"native"* ]]; then
-                # Native builds go to base release
-                gh release upload "${{ inputs.tag }}" "$file" --clobber --repo ${{ github.repository }}
-              else
-                # Cross/Canadian builds go to platform-specific release
-                if [ -z "$PLATFORM" ]; then
-                  echo "ERROR: platform is required for non-native builds"
-                  exit 1
-                fi
-                RELEASE_TAG="${{ inputs.tag }}-${PLATFORM}"
-                gh release upload "$RELEASE_TAG" "$file" --clobber --repo ${{ github.repository }}
-              fi
+              gh release upload "$RELEASE_TAG" "$file" --clobber --repo ${{ github.repository }}
             fi
           done

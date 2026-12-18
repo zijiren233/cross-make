@@ -178,7 +178,8 @@ jobs:
           TARGET="${{ inputs.target }}"
           TAG="${{ needs.setup.outputs.tag }}"
           PLATFORM="${{ inputs.build-platform }}"
-          RELEASE_TAG="${TAG}-${PLATFORM}"
+          # the cross toolchain of the target is in the release of its system
+          RELEASE_TAG=$(bash scripts/release-name.sh --tag "$TAG" --target "$TARGET" --platform "$PLATFORM")
 
           echo "Downloading TARGET cross compiler: ${TARGET} from ${RELEASE_TAG}"
 

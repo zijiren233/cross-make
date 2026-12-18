@@ -23,7 +23,7 @@
 #
 # A stage is "<workflow file>:<name>=<value>;<name>=<value>", stages are
 # separated by ">". A run carries the stages that follow it in its input
-# `chain`. Targets whose asset is in the release of the tag are skipped
+# `chain`. Targets whose asset is in its release already are skipped
 # everywhere, so a chain that broke is continued by starting it again. The
 # jobs of a chunk check the release by themselves (scripts/ci-released.sh);
 # the input `force` makes a chain build and release what is in the release
@@ -114,35 +114,42 @@ stage_platform() { # stage_platform <workflow> <inputs json>
   esac
 }
 
-# The names of the assets that the targets of a run go to.
-asset_names() { # asset_names <workflow> <inputs json>
-  local tag
-  tag=$(jq -r '.tag // ""' <<<"$2")
-  # without a tag nothing is released
-  [ -n "$tag" ] || { echo '[]'; return 0; }
+# The platform of the releases a stage builds for: the platform of a cross
+# stage, the release platform of a Canadian one, none for a native one.
+stage_release_platform() { # stage_release_platform <workflow> <inputs json>
   case "$1" in
-    native-multi.yml) gh release view "$tag" --repo "$REPO" --json assets --jq '[.assets[].name]' 2>/dev/null || echo '[]' ;;
-    canadian-cross-multi.yml)
-      gh release view "$tag-$(jq -r '."release-platform"' <<<"$2")" --repo "$REPO" \
-        --json assets --jq '[.assets[].name]' 2>/dev/null || echo '[]' ;;
-    *)
-      gh release view "$tag-$(jq -r .platform <<<"$2")" --repo "$REPO" \
-        --json assets --jq '[.assets[].name]' 2>/dev/null || echo '[]' ;;
+    native-multi.yml) ;;
+    multi-target.yml) jq -r .platform <<<"$2" ;;
+    *) jq -r '."release-platform"' <<<"$2" ;;
   esac
 }
 
-# The targets without those whose asset is in the release. A forced run keeps
-# them all: the jobs of the chunk build what is released again.
+# The targets without those whose asset is in its release already, which a
+# chunk spans a few of (scripts/release-name.sh). A forced run keeps them all:
+# the jobs of the chunk build what is released again.
 without_released() { # without_released <targets json array> <workflow> <inputs json>
-  local assets
+  local tag platform map names release assets='{}'
   if [ "$(jq -r '.force // ""' <<<"$3")" = "true" ]; then
     jq -c . <<<"$1"
     return
   fi
-  assets=$(asset_names "$2" "$3")
-  jq -cn --argjson targets "$1" --argjson assets "$assets" '
-    $targets | map(. as $t
-      | select(($assets | map(. == $t + "-cross.tgz" or . == $t + "-cross.zip" or startswith($t + "-native")) | any) | not))'
+  # without a tag nothing is released
+  tag=$(jq -r '.tag // ""' <<<"$3")
+  if [ -z "$tag" ]; then
+    jq -c . <<<"$1"
+    return
+  fi
+  platform=$(stage_release_platform "$2" "$3")
+  map=$(jq -r '.[]' <<<"$1" \
+    | ./scripts/release-name.sh --tag "$tag" ${platform:+--platform "$platform"} \
+    | jq -Rn '[inputs | split(" ") | {(.[0]): .[1]}] | add // {}')
+  for release in $(jq -r 'to_entries[].value' <<<"$map" | sort -u); do
+    names=$(gh release view "$release" --repo "$REPO" --json assets --jq '[.assets[].name]' 2>/dev/null) || names='[]'
+    assets=$(jq -cn --argjson all "$assets" --arg release "$release" --argjson names "$names" '$all + {($release): $names}')
+  done
+  jq -cn --argjson targets "$1" --argjson map "$map" --argjson assets "$assets" '
+    $targets | map(. as $t | $map[$t] as $r | ($assets[$r] // []) as $a
+      | select(($a | map(. == $t + "-cross.tgz" or . == $t + "-cross.zip" or startswith($t + "-native")) | any) | not))'
 }
 
 # What became of the targets of a run, as {again: [...], failed: [...]}. A
