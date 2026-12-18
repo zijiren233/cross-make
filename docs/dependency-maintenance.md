@@ -846,7 +846,7 @@ The toolchains of a version are spread over releases, so that none of them holds
 | `<version>-<platform>-glibc-<version>` | the toolchains for a glibc version, such as `aarch64-linux-gnu-2.31` |
 | `<version>-<platform>-musl`, `-mingw`, `-freebsd`, `-netbsd` | the toolchains for that system |
 
-The platforms are the two built directly, `linux-aarch64` and `darwin-aarch64`, and the release platforms of the Canadian hosts, such as `windows-x86_64`. A native build runs on the target itself and has no platform: `<version>-native` with the same suffixes. A platform has 25 releases of 4 to 31 assets. The notes of such a release list the targets in it alone: `scripts/generate-release-notes.sh` takes the release tag. A release job writes the notes of its own release only, so they never depend on which job ran last.
+The platforms are the two built directly, `linux-aarch64` and `darwin-aarch64`, and the release platforms of the Canadian hosts, such as `windows-x86_64`. A native build runs on the target itself and has no platform: `<version>-native` with the same suffixes. A platform has 24 releases of 4 to 31 assets. The notes of such a release list the targets in it alone: `scripts/generate-release-notes.sh` takes the release tag. A release job writes the notes of its own release only, so they never depend on which job ran last.
 
 Linux jobs run `build.sh -LDPl -a -S ... -R ... -o ... -T <id>` inside an Alpine container; macOS jobs add `-c gcc-16 -x g++-16`. `-L`, `-D` and `-P` only shape the log, and `-a` creates the release archive.
 
