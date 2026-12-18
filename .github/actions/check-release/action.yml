@@ -1,0 +1,36 @@
+name: 'Check Release'
+description: >-
+  Whether the asset of a target is in its release already. Outputs
+  released=true or released=false (scripts/ci-released.sh).
+
+inputs:
+  tag:
+    description: 'Release tag; empty on a ref that is no tag'
+    required: false
+    default: ''
+  platform:
+    description: 'Platform suffix of the release (e.g., linux-aarch64); empty for a native build'
+    required: false
+    default: ''
+  target:
+    description: 'Target name, <target>-native for a native build, clang for clang'
+    required: true
+
+outputs:
+  released:
+    description: 'true when the asset is in the release'
+    value: ${{ steps.check.outputs.released }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the release
+      id: check
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        ./scripts/ci-released.sh \
+          --tag "${{ inputs.tag }}" \
+          --platform "${{ inputs.platform }}" \
+          --target "${{ inputs.target }}" >> "$GITHUB_OUTPUT"

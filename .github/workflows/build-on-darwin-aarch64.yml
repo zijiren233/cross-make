@@ -23,6 +23,11 @@ on:
         required: false
         type: string
         default: ""
+      force:
+        description: "Build and release every target of the chain, those in the release already too"
+        required: false
+        type: boolean
+        default: false
   push:
     tags:
       # Only match version tags like v1.0.0, exclude release tags with suffix like v1.0.0-musl-linux-x86_64
@@ -68,10 +73,15 @@ jobs:
           TAG: ${{ inputs.tag }}
           ONLY: ${{ inputs.targets || '' }}
           EXTRA_BUILD_FLAGS: ${{ inputs.extra-build-flags }}
+          FORCE_INPUT: ${{ inputs.force }}
         run: |
           EXTRA=()
           if [ -n "$EXTRA_BUILD_FLAGS" ]; then
             EXTRA=(--input "extra-build-flags=$EXTRA_BUILD_FLAGS")
+          fi
+          FORCE=()
+          if [ "$FORCE_INPUT" = "true" ]; then
+            FORCE=(--input "force=true")
           fi
           ./scripts/ci-chain.sh start \
             --repo "${{ github.repository }}" \
@@ -82,4 +92,5 @@ jobs:
             --input "platform=darwin-aarch64" \
             --input "tag=$TAG" \
             ${ONLY:+--only "$ONLY"} \
-            "${EXTRA[@]}"
+            "${EXTRA[@]}" \
+            "${FORCE[@]}"

@@ -44,6 +44,11 @@ on:
         required: false
         type: string
         default: "0"
+      force:
+        description: "Build and release the targets although their assets are in the release already"
+        required: false
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       name:
@@ -83,6 +88,11 @@ on:
         required: false
         type: string
         default: "0"
+      force:
+        description: "Build and release the targets although their assets are in the release already"
+        required: false
+        type: boolean
+        default: false
 
 # One run at a time per build platform and ref. A chain starts the next chunk
 # once the last one has ended, so only a run started again by hand waits here.
@@ -202,6 +212,7 @@ jobs:
       build-platform: ${{ inputs.build-platform }}
       sources-cache-key: ${{ needs.cache-key.outputs.key }}
       sources-artifact: ${{ needs.cache-key.outputs.key }}
+      force: ${{ inputs.force }}
     secrets: inherit
 
   # Starts the run that follows once every target of this chunk has ended:
@@ -229,6 +240,7 @@ jobs:
           TARGETS: ${{ inputs.targets }}
           TAG: ${{ inputs.tag }}
           BUILD_PLATFORM: ${{ inputs.build-platform }}
+          FORCE: ${{ inputs.force }}
         run: |
           ./scripts/ci-chain.sh next \
             --repo "${{ github.repository }}" \
@@ -241,4 +253,5 @@ jobs:
             --after "$CHAIN" \
             --retry "$RETRY" \
             --input "tag=$TAG" \
-            --input "build-platform=$BUILD_PLATFORM"
+            --input "build-platform=$BUILD_PLATFORM" \
+            --input "force=$FORCE"
