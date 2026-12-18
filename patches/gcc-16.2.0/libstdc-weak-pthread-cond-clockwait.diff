@@ -1,0 +1,33 @@
+diff --git a/libstdc++-v3/include/bits/std_mutex.h b/libstdc++-v3/include/bits/std_mutex.h
+index 7ef33fe..44da245 100644
+--- a/libstdc++-v3/include/bits/std_mutex.h
++++ b/libstdc++-v3/include/bits/std_mutex.h
+@@ -142,6 +142,13 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
+ 
+   /// @cond undocumented
+ 
++#ifdef _GLIBCXX_USE_PTHREAD_COND_CLOCKWAIT
++  // glibc before 2.34 keeps pthread_cond_clockwait in libpthread, which this
++  // library does not need: refer to it weakly there, as <bits/gthr.h> does for
++  // the other pthread functions.
++  __gthrw(pthread_cond_clockwait)
++#endif
++
+   // Implementation details for std::condition_variable
+   class __condvar
+   {
+@@ -185,8 +192,12 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
+     void
+     wait_until(mutex& __m, clockid_t __clock, timespec& __abs_time)
+     {
+-      pthread_cond_clockwait(&_M_cond, __m.native_handle(), __clock,
+-			     &__abs_time);
++      // The weak reference is null where no thread library is linked: the
++      // wait returns at once there, as the mutex wrappers of <bits/gthr.h>
++      // return for a program without threads.
++      if (__gthread_active_p())
++	__gthrw_(pthread_cond_clockwait)(&_M_cond, __m.native_handle(), __clock,
++					 &__abs_time);
+     }
+ #endif
+ 
