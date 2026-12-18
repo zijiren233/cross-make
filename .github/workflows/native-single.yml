@@ -60,7 +60,7 @@ permissions:
 jobs:
   setup:
     name: Setup ${{ inputs.target }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     outputs:
       runs-on: ${{ steps.config.outputs.runs-on }}
       docker-platform: ${{ steps.config.outputs.docker-platform }}
