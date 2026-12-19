@@ -837,12 +837,12 @@ glibc, musl and mingw-w64 are built from source. The BSD targets use the system 
 
 `single-target.yml` builds, tests and releases one target; the clang chain uses it for every run. A release runs in stages of whole chunks, one chunk at a time. The `build-on-*.yml` workflows start the first chunk of `multi-target.yml`; the last job of a chunk starts the next one when every target has ended (`scripts/ci-chain.sh`), up to the twentieth. The last chunk starts the first chunk of the next stage: the Canadian builds of the hosts in `canadian-cross-multi.yml`, one host after the other, and the native build in `native-multi.yml` last. `native.yml` and `canadian-cross.yml` start a stage by hand. A chunk run calls `single-target.yml` for each of its targets, about 31, which keeps it far from the 256 jobs a run may have. The full matrix of about 620 target IDs is built only there. The last two download the cross toolchains that the release has just published (`<target>-cross.tgz`, `<host>-cross.tgz`), put them first in `PATH` and build the default GCC version of the tree with `-K`.
 
-The toolchains of a version are spread over releases, so that none of them holds hundreds of assets. `scripts/release-name.sh` names the release of a target from the part of its name that follows the architecture:
+The toolchains of a version are spread over releases, so that none of them holds hundreds of assets. `scripts/release-name.sh` names the release of a target after the system it names: `glibc` alone for a toolchain without a glibc version, which takes the default one, and otherwise the part of its name that follows the architecture:
 
 | Release | Holds |
 |---------|-------|
 | `<version>` | the clang packages, and the notes of the whole tree with an index of the releases below |
-| `<version>-<platform>` | the toolchains without a glibc version, such as `aarch64-linux-gnu`, which take the default glibc |
+| `<version>-<platform>-glibc` | the toolchains without a glibc version, such as `aarch64-linux-gnu`, which take the default glibc |
 | `<version>-<platform>-glibc-<version>` | the toolchains for a glibc version, such as `aarch64-linux-gnu-2.31` |
 | `<version>-<platform>-musl`, `-mingw`, `-freebsd`, `-netbsd` | the toolchains for that system |
 
