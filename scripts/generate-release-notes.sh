@@ -39,14 +39,19 @@ ZSTD_VER=$(default ZSTD_VER)
 LINUX_VER=$(default LINUX_VER)
 
 # The version, the host platform and the system of a release tag. The
-# version alone gives the notes of the release of the version. The pattern
-# has no nested groups: the shell has no groups that do not capture.
+# version alone gives the notes of the release of the version. The system
+# is cut off first, so that the platform cannot run into it.
 PLATFORM="" CLASS=""
-if [[ "$RELEASE" =~ ^(.*-(linux-[a-z0-9_]+|darwin-[a-z0-9_]+|windows-[a-z0-9_]+|native))(-glibc-[0-9]+\.[0-9]+|-musl|-mingw|-freebsd|-netbsd)?$ ]]; then
-  CLASS=${BASH_REMATCH[3]#-}
-  [[ "${BASH_REMATCH[1]}" =~ ^(.*)-(linux-[a-z0-9_]+|darwin-[a-z0-9_]+|windows-[a-z0-9_]+|native)$ ]]
-  VERSION=${BASH_REMATCH[1]}
-  PLATFORM=${BASH_REMATCH[2]}
+if [[ "$RELEASE" =~ ^(.*)-(glibc(-[0-9]+\.[0-9]+)?|musl|mingw|freebsd|netbsd)$ ]]; then
+  CLASS=${BASH_REMATCH[2]}
+  REST=${BASH_REMATCH[1]}
+  if [[ "$REST" =~ ^(.*)-(linux-[a-z0-9_]+|darwin-[a-z0-9_]+|windows-[a-z0-9_]+|native)$ ]]; then
+    VERSION=${BASH_REMATCH[1]}
+    PLATFORM=${BASH_REMATCH[2]}
+  else
+    CLASS=""
+    VERSION=$RELEASE
+  fi
 else
   VERSION=$RELEASE
 fi
@@ -134,11 +139,11 @@ where_section() {
   local platform p
   echo "## Where the Toolchains Are"
   echo ""
-  echo "Every host platform has a release per system, named after the target, by the part that follows the architecture:"
+  echo "Every host platform has a release per system, named after the system of the target:"
   echo ""
   echo "| Release | Holds |"
   echo "|---------|-------|"
-  echo "| \`$VERSION-<platform>\` | the toolchains without a glibc version, which take the default glibc |"
+  echo "| \`$VERSION-<platform>-glibc\` | the toolchains without a glibc version, such as \`aarch64-linux-gnu\`, which take the default glibc |"
   echo "| \`$VERSION-<platform>-glibc-<version>\` | the toolchains for a glibc version |"
   echo "| \`$VERSION-<platform>-musl\` | the musl toolchains |"
   echo "| \`$VERSION-<platform>-mingw\` | the MinGW toolchains |"
@@ -147,11 +152,11 @@ where_section() {
   echo ""
   echo "The glibc versions are $(glibc_versions). A cross toolchain is \`<target>-cross.tgz\`, \`.zip\` on Windows. Native toolchains run on the target itself: they are in the releases with \`native\` for the platform, as \`<target>-native.tgz\`."
   echo ""
-  echo "| Host platform | Default glibc | Other systems |"
-  echo "|---------------|---------------|---------------|"
+  echo "| Host platform | Default glibc | Glibc versions and other systems |"
+  echo "|---------------|---------------|----------------------------------|"
   for platform in $("$SCRIPT_DIR/release-name.sh" platforms | sort -u); do
     p="$VERSION-$platform"
-    echo "| $(host_words "$platform") | $(link "$p") | \`-glibc-<version>\`, $(link "$p-musl"), $(link "$p-mingw"), $(link "$p-freebsd"), $(link "$p-netbsd") |"
+    echo "| $(host_words "$platform") | $(link "$p-glibc") | \`-glibc-<version>\`, $(link "$p-musl"), $(link "$p-mingw"), $(link "$p-freebsd"), $(link "$p-netbsd") |"
   done
   echo ""
 }
@@ -187,7 +192,7 @@ case "$PLATFORM" in
   windows-*) ASSET="<target>-cross.zip" ;;
 esac
 case "$CLASS" in
-  "") WHAT="the toolchains without a glibc version, which take the default glibc" ;;
+  glibc) WHAT="the toolchains without a glibc version, which take the default glibc" ;;
   glibc-*) WHAT="the toolchains for glibc ${CLASS#glibc-}" ;;
   mingw) WHAT="the MinGW toolchains" ;;
   freebsd) WHAT="the FreeBSD toolchains" ;;
@@ -199,10 +204,10 @@ echo "# $RELEASE"
 echo ""
 echo "$KIND: $WHAT. The assets are named \`$ASSET\`."
 echo ""
-echo "\`$PREFIX\` holds the toolchains that take the default glibc; \`$PREFIX-glibc-<version>\`, \`$PREFIX-musl\`, \`$PREFIX-mingw\`, \`$PREFIX-freebsd\` and \`$PREFIX-netbsd\` the others. The versions of the tree and the changes of this release are in $(link "$VERSION")."
+echo "\`$PREFIX-glibc\` holds the toolchains that take the default glibc; \`$PREFIX-glibc-<version>\`, \`$PREFIX-musl\`, \`$PREFIX-mingw\`, \`$PREFIX-freebsd\` and \`$PREFIX-netbsd\` the others. The versions of the tree and the changes of this release are in $(link "$VERSION")."
 echo ""
 case "$CLASS" in
-  "") glibc_table default ;;
+  glibc) glibc_table default ;;
   glibc-*) glibc_table "${CLASS#glibc-}" ;;
   musl) system_table "Linux musl Targets" musl linux-musl MUSL_VER "Linux Headers" "$LINUX_VER" ;;
   mingw) system_table "Windows MinGW Targets" MinGW mingw MINGW_VER ;;

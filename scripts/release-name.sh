@@ -12,18 +12,18 @@
 #
 # The release of a version holds the clang packages: <version>. The
 # toolchains that run on a host platform are spread over the releases of
-# that platform, named after what the target says after its architecture:
+# that platform, one per system, named after the system of the target:
 #
-#   aarch64-linux-gnu, arm-linux-gnueabihf    <version>-<platform>
+#   aarch64-linux-gnu, arm-linux-gnueabihf    <version>-<platform>-glibc
 #   aarch64-linux-gnu-2.31                    <version>-<platform>-glibc-2.31
 #   aarch64-linux-musl                        <version>-<platform>-musl
 #   x86_64-w64-mingw32                        <version>-<platform>-mingw
 #   x86_64-unknown-freebsd14                  <version>-<platform>-freebsd
 #   x86_64-unknown-netbsd                     <version>-<platform>-netbsd
 #
-# A toolchain without a glibc version takes the default one. A native build
-# runs on the target itself and has no platform: its releases are
-# <version>-native and <version>-native with the same suffixes.
+# A toolchain without a glibc version takes the default one and is in the
+# release named glibc alone. A native build runs on the target itself and
+# has no platform: its releases are <version>-native with the same suffixes.
 set -euo pipefail
 
 Usage() {
@@ -43,7 +43,7 @@ release_name() {
   if [[ "$target" =~ -linux-gnu[a-z0-9]*-([0-9]+\.[0-9]+)$ ]]; then
     class="glibc-${BASH_REMATCH[1]}"
   elif [[ "$target" == *-linux-gnu* ]]; then
-    class=""
+    class=glibc
   elif [[ "$target" == *-linux-musl* ]]; then
     class=musl
   elif [[ "$target" == *-mingw* ]]; then
@@ -56,7 +56,7 @@ release_name() {
     echo "::error::$target names no system that the releases know" >&2
     return 1
   fi
-  echo "$base${class:+-$class}"
+  echo "$base-$class"
 }
 
 # The host platforms of a release: those of the starters that a tag push
