@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       name:
-        description: "Run name, e.g. chunk 3/20"
+        description: "Run name, e.g. batch 3"
         required: false
         type: string
         default: ""
@@ -35,11 +35,26 @@ on:
         required: false
         type: string
         default: ""
-      chunk:
-        description: 'Place of this run in its stage, "<i>/<n>"; empty outside a chain'
+      batch:
+        description: "Number of this run in its stage; empty outside a chain"
         required: false
         type: string
         default: ""
+      skip:
+        description: 'JSON array of the targets the chain leaves alone'
+        required: false
+        type: string
+        default: "[]"
+      retries:
+        description: 'JSON object of how many further runs each still missing target has had'
+        required: false
+        type: string
+        default: "{}"
+      batch-size:
+        description: "Number of targets a batch holds at most"
+        required: false
+        type: string
+        default: "35"
       chain:
         description: 'The stages that follow this one, "<workflow>:<name>=<value>;..." separated by ">"'
         required: false
@@ -50,11 +65,6 @@ on:
         required: false
         type: string
         default: ""
-      retry:
-        description: "How often the targets of this chunk were started again already"
-        required: false
-        type: string
-        default: "0"
       force:
         description: "Build and release the targets although their assets are in the release already"
         required: false
@@ -63,7 +73,7 @@ on:
   workflow_call:
     inputs:
       name:
-        description: "Run name, e.g. chunk 3/20"
+        description: "Run name, e.g. batch 3"
         required: false
         type: string
         default: ""
@@ -85,11 +95,26 @@ on:
         required: false
         type: string
         default: ""
-      chunk:
-        description: 'Place of this run in its stage, "<i>/<n>"; empty outside a chain'
+      batch:
+        description: "Number of this run in its stage; empty outside a chain"
         required: false
         type: string
         default: ""
+      skip:
+        description: 'JSON array of the targets the chain leaves alone'
+        required: false
+        type: string
+        default: "[]"
+      retries:
+        description: 'JSON object of how many further runs each still missing target has had'
+        required: false
+        type: string
+        default: "{}"
+      batch-size:
+        description: "Number of targets a batch holds at most"
+        required: false
+        type: string
+        default: "35"
       chain:
         description: 'The stages that follow this one, "<workflow>:<name>=<value>;..." separated by ">"'
         required: false
@@ -100,19 +125,14 @@ on:
         required: false
         type: string
         default: ""
-      retry:
-        description: "How often the targets of this chunk were started again already"
-        required: false
-        type: string
-        default: "0"
       force:
         description: "Build and release the targets although their assets are in the release already"
         required: false
         type: boolean
         default: false
 
-# One run at a time per platform and ref. A chain starts the next chunk once
-# the last one has ended, so only a run started again by hand waits here.
+# One run at a time per platform and ref. A chain starts the next batch once
+# the last one has ended, so only a run started by hand waits here.
 # queue: max keeps up to 100 waiting runs instead of replacing the pending one.
 concurrency:
   group: multi-target-${{ inputs.platform }}-${{ github.ref_name }}
@@ -233,14 +253,14 @@ jobs:
       force: ${{ inputs.force }}
     secrets: inherit
 
-  # Starts the run that follows once every target of this chunk has ended:
-  # this chunk again when targets got no run, then the next chunk, then the
-  # first chunk of the next stage (scripts/ci-chain.sh). A failed build does
-  # not hold the chain up.
+  # Starts the run that follows once every target of this batch has ended:
+  # the next batch of the stage, which takes the targets that are still
+  # missing first, then the first batch of the next stage
+  # (scripts/ci-chain.sh). A failed build does not hold the chain up.
   handover:
     name: Start the next run
     needs: [cache-key, sources, build-and-release]
-    if: ${{ !cancelled() && inputs.chunk != '' }}
+    if: ${{ !cancelled() && inputs.batch != '' }}
     runs-on: ubuntu-slim
     permissions:
       actions: write
@@ -251,27 +271,31 @@ jobs:
       - name: Start the run that follows
         env:
           GH_TOKEN: ${{ github.token }}
-          CHUNK: ${{ inputs.chunk }}
+          BATCH: ${{ inputs.batch }}
           CHAIN: ${{ inputs.chain }}
           ONLY: ${{ inputs.only }}
-          RETRY: ${{ inputs.retry }}
+          SKIP: ${{ inputs.skip || '[]' }}
+          RETRIES: ${{ inputs.retries || '{}' }}
           TARGETS: ${{ inputs.targets }}
           PLATFORM: ${{ inputs.platform }}
           TAG: ${{ inputs.tag }}
           FLAGS: ${{ inputs.extra-build-flags }}
+          BATCH_SIZE: ${{ inputs['batch-size'] || '35' }}
           FORCE: ${{ inputs.force }}
         run: |
           ./scripts/ci-chain.sh next \
             --repo "${{ github.repository }}" \
             --workflow multi-target.yml \
-            --title "$PLATFORM chunk" \
+            --title "$PLATFORM batch" \
             --platform "$PLATFORM" \
-            --chunk "$CHUNK" \
+            --batch "$BATCH" \
             --targets "$TARGETS" \
+            --skip "$SKIP" \
+            --retries "$RETRIES" \
             --only "$ONLY" \
             --after "$CHAIN" \
-            --retry "$RETRY" \
             --input "platform=$PLATFORM" \
             --input "tag=$TAG" \
             --input "extra-build-flags=$FLAGS" \
+            --input "batch-size=$BATCH_SIZE" \
             --input "force=$FORCE"

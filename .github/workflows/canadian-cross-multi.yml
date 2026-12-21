@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       name:
-        description: "Run name, e.g. chunk 3/20"
+        description: "Run name, e.g. batch 3"
         required: false
         type: string
         default: ""
@@ -33,11 +33,26 @@ on:
         description: "Release platform (derived from HOST)"
         required: true
         type: string
-      chunk:
-        description: 'Place of this run in its stage, "<i>/<n>"; empty outside a chain'
+      batch:
+        description: "Number of this run in its stage; empty outside a chain"
         required: false
         type: string
         default: ""
+      skip:
+        description: 'JSON array of the targets the chain leaves alone'
+        required: false
+        type: string
+        default: "[]"
+      retries:
+        description: 'JSON object of how many further runs each still missing target has had'
+        required: false
+        type: string
+        default: "{}"
+      batch-size:
+        description: "Number of targets a batch holds at most"
+        required: false
+        type: string
+        default: "35"
       chain:
         description: 'The stages that follow this one, "<workflow>:<name>=<value>;..." separated by ">"'
         required: false
@@ -48,11 +63,6 @@ on:
         required: false
         type: string
         default: ""
-      retry:
-        description: "How often the targets of this chunk were started again already"
-        required: false
-        type: string
-        default: "0"
       force:
         description: "Build and release the targets although their assets are in the release already"
         required: false
@@ -61,7 +71,7 @@ on:
   workflow_call:
     inputs:
       name:
-        description: "Run name, e.g. chunk 3/20"
+        description: "Run name, e.g. batch 3"
         required: false
         type: string
         default: ""
@@ -85,11 +95,26 @@ on:
         description: "Release platform"
         required: true
         type: string
-      chunk:
-        description: 'Place of this run in its stage, "<i>/<n>"; empty outside a chain'
+      batch:
+        description: "Number of this run in its stage; empty outside a chain"
         required: false
         type: string
         default: ""
+      skip:
+        description: 'JSON array of the targets the chain leaves alone'
+        required: false
+        type: string
+        default: "[]"
+      retries:
+        description: 'JSON object of how many further runs each still missing target has had'
+        required: false
+        type: string
+        default: "{}"
+      batch-size:
+        description: "Number of targets a batch holds at most"
+        required: false
+        type: string
+        default: "35"
       chain:
         description: 'The stages that follow this one, "<workflow>:<name>=<value>;..." separated by ">"'
         required: false
@@ -100,11 +125,6 @@ on:
         required: false
         type: string
         default: ""
-      retry:
-        description: "How often the targets of this chunk were started again already"
-        required: false
-        type: string
-        default: "0"
       force:
         description: "Build and release the targets although their assets are in the release already"
         required: false
@@ -112,8 +132,8 @@ on:
         default: false
 
 # One run at a time per build platform, host and ref. A chain starts the next
-# chunk once the last one has ended, so only a run started again by hand
-# waits here. queue: max keeps up to 100 waiting runs instead of replacing
+# batch once the last one has ended, so only a run started by hand waits
+# here. queue: max keeps up to 100 waiting runs instead of replacing
 # the pending one.
 concurrency:
   group: canadian-cross-multi-${{ inputs.build-platform }}-${{ inputs.host }}-${{ github.ref_name }}
@@ -235,14 +255,14 @@ jobs:
       force: ${{ inputs.force }}
     secrets: inherit
 
-  # Starts the run that follows once every target of this chunk has ended:
-  # this chunk again when targets got no run, then the next chunk, then the
-  # first chunk of the next stage (scripts/ci-chain.sh). A failed build does
-  # not hold the chain up.
+  # Starts the run that follows once every target of this batch has ended:
+  # the next batch of the stage, which takes the targets that are still
+  # missing first, then the first batch of the next stage
+  # (scripts/ci-chain.sh). A failed build does not hold the chain up.
   handover:
     name: Start the next run
     needs: [cache-key, sources, build-and-release]
-    if: ${{ !cancelled() && inputs.chunk != '' }}
+    if: ${{ !cancelled() && inputs.batch != '' }}
     runs-on: ubuntu-slim
     permissions:
       actions: write
@@ -253,29 +273,33 @@ jobs:
       - name: Start the run that follows
         env:
           GH_TOKEN: ${{ github.token }}
-          CHUNK: ${{ inputs.chunk }}
+          BATCH: ${{ inputs.batch }}
           CHAIN: ${{ inputs.chain }}
           ONLY: ${{ inputs.only }}
-          RETRY: ${{ inputs.retry }}
+          SKIP: ${{ inputs.skip || '[]' }}
+          RETRIES: ${{ inputs.retries || '{}' }}
           TARGETS: ${{ inputs.targets }}
           TAG: ${{ inputs.tag }}
           HOST: ${{ inputs.host }}
           BUILD_PLATFORM: ${{ inputs.build-platform }}
           RELEASE_PLATFORM: ${{ inputs.release-platform }}
+          BATCH_SIZE: ${{ inputs['batch-size'] || '35' }}
           FORCE: ${{ inputs.force }}
         run: |
           ./scripts/ci-chain.sh next \
             --repo "${{ github.repository }}" \
             --workflow canadian-cross-multi.yml \
-            --title "canadian $BUILD_PLATFORM $HOST chunk" \
+            --title "canadian $BUILD_PLATFORM $HOST batch" \
             --platform "$BUILD_PLATFORM" \
-            --chunk "$CHUNK" \
+            --batch "$BATCH" \
             --targets "$TARGETS" \
+            --skip "$SKIP" \
+            --retries "$RETRIES" \
             --only "$ONLY" \
             --after "$CHAIN" \
-            --retry "$RETRY" \
             --input "tag=$TAG" \
             --input "host=$HOST" \
             --input "build-platform=$BUILD_PLATFORM" \
             --input "release-platform=$RELEASE_PLATFORM" \
+            --input "batch-size=$BATCH_SIZE" \
             --input "force=$FORCE"
