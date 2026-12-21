@@ -42,7 +42,7 @@ REPO="${GITHUB_REPOSITORY:-}"
 REF="${GITHUB_REF:-}"
 RUN_ID="${GITHUB_RUN_ID:-}"
 DRY_RUN="${CI_CHAIN_DRY_RUN:-}"
-ASSETS=""
+ASSETS_FILE=""
 
 Usage() {
   sed -n '/^# Runs the stages/,/^# everywhere/p' "$0" | sed -e 's/^# \{0,1\}//' >&2
@@ -143,12 +143,15 @@ stage_release_platform() { # stage_release_platform <workflow> <inputs json>
   esac
 }
 
-# The assets of the releases, {<release>: [asset names]}: read once for all the
-# stages a chain passes over. What cannot be read holds nothing; the setup
-# job of a target checks the release again before it builds.
+# The assets of the releases, {<release>: [asset names]}, in a file: read once
+# for all the stages a chain passes over, and too long for an argument of
+# jq on Linux. What cannot be read holds nothing; the setup job of a target
+# checks the release again before it builds.
 release_assets() {
+  ASSETS_FILE=$(mktemp)
+  trap 'rm -f "$ASSETS_FILE"' EXIT
   gh api "repos/$REPO/releases?per_page=100" --paginate \
-    --jq '.[] | {(.tag_name): [.assets[].name]}' 2>/dev/null | jq -cs 'add // {}'
+    --jq '.[] | {(.tag_name): [.assets[].name]}' 2>/dev/null | jq -cs 'add // {}' > "$ASSETS_FILE" || true
 }
 
 # The targets without those whose asset is in its release already. A forced
@@ -169,9 +172,10 @@ without_released() { # without_released <targets json array> <workflow> <inputs 
   map=$(jq -r '.[]' <<<"$1" \
     | ./scripts/release-name.sh --tag "$tag" ${platform:+--platform "$platform"} \
     | jq -Rn '[inputs | split(" ") | {(.[0]): .[1]}] | add // {}')
-  [ -n "$ASSETS" ] || ASSETS=$(release_assets)
-  jq -cn --argjson targets "$1" --argjson map "$map" --argjson assets "$ASSETS" '
-    $targets | map(. as $t | $map[$t] as $r | ($assets[$r] // []) as $a
+  [ -n "$ASSETS_FILE" ] || release_assets
+  jq -cn --argjson targets "$1" --argjson map "$map" --slurpfile assets "$ASSETS_FILE" '
+    ($assets[0] // {}) as $assets
+    | $targets | map(. as $t | $map[$t] as $r | ($assets[$r] // []) as $a
       | select(($a | map(. == $t + "-cross.tgz" or . == $t + "-cross.zip" or startswith($t + "-native")) | any) | not))'
 }
 
@@ -288,7 +292,7 @@ follow() { # follow <workflow> <title> <n> <only> <after> <inputs json>
   local workflow=$1 title=$2 n=$3 only=$4 after=$5 inputs=$6
   local targets size stage key value
   # read once here: the batch lists are made in subshells
-  [ -n "$ASSETS" ] || ASSETS=$(release_assets)
+  [ -n "$ASSETS_FILE" ] || release_assets
   while :; do
     size=$(jq -r '."batch-size" // 35' <<<"$inputs")
     # a target list that cannot be read ends the job with an error: nothing is skipped
@@ -402,6 +406,8 @@ next)
   INPUTS=$(with_ref_tag "$INPUTS")
   INPUTS=$(add_input "$(add_input "$INPUTS" "skip=$SKIP")" "retries=$RETRIES")
   if [ -n "$RUN_ID" ]; then
+    # read once here too: what was released meanwhile is asked in subshells
+    [ -n "$ASSETS_FILE" ] || release_assets
     outcome=$(run_outcome "$TARGETS") || exit 1
     # what was released meanwhile counts as built
     outcome=$(jq -cn --argjson again "$(without_released "$(jq -c .again <<<"$outcome")" "$WORKFLOW" "$INPUTS")" \
