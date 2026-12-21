@@ -15,11 +15,11 @@ on:
           - linux-aarch64
           - linux-x86_64
         default: linux-aarch64
-      chunks:
-        description: "Number of runs of native-multi.yml to split the target list into"
+      batch-size:
+        description: "Number of targets a run of native-multi.yml builds at most"
         required: false
         type: string
-        default: "20"
+        default: "35"
       targets:
         description: 'Targets to build (JSON array or space-separated names, empty for all)'
         required: false
@@ -31,32 +31,17 @@ on:
         type: boolean
         default: false
 
-# starting the chunks needs actions: write; they release by themselves
+# starting the batches needs actions: write; they release by themselves
 permissions:
   contents: read
   actions: write
 
 jobs:
-  chunks:
-    name: Split the target list
-    runs-on: ubuntu-slim
-    outputs:
-      chunks: ${{ steps.chunks.outputs.chunks }}
-      count: ${{ steps.chunks.outputs.count }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - id: chunks
-        uses: ./.github/actions/list-chunks
-        with:
-          count: ${{ inputs.chunks || '20' }}
-          targets: ${{ inputs.targets || '' }}
-
-  # The first chunk starts the second when it has ended, and so on
-  # (scripts/ci-chain.sh): one chunk at a time, none waiting in a queue.
+  # The first batch starts the second when it has ended, and so on
+  # (scripts/ci-chain.sh): one batch at a time, none waiting in a queue. A
+  # batch takes the targets that are still missing, up to the size.
   dispatch:
     name: Start the chain
-    needs: chunks
     runs-on: ubuntu-slim
     steps:
       - uses: actions/checkout@v4
@@ -67,10 +52,10 @@ jobs:
         with:
           tag: ${{ inputs.tag }}
 
-      - name: Start the first chunk
+      - name: Start the first batch
         env:
           GH_TOKEN: ${{ github.token }}
-          COUNT: ${{ needs.chunks.outputs.count }}
+          BATCH_SIZE: ${{ inputs.batch-size || '35' }}
           TAG: ${{ steps.tag.outputs.tag }}
           PLATFORM: ${{ inputs.platform }}
           ONLY: ${{ inputs.targets || '' }}
@@ -84,8 +69,8 @@ jobs:
             --repo "${{ github.repository }}" \
             --ref "${{ github.ref }}" \
             --workflow native-multi.yml \
-            --title "native $PLATFORM chunk" \
-            --count "$COUNT" \
+            --title "native $PLATFORM batch" \
+            --batch-size "$BATCH_SIZE" \
             --input "tag=$TAG" \
             --input "build-platform=$PLATFORM" \
             ${ONLY:+--only "$ONLY"} \

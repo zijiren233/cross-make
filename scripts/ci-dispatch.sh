@@ -1,19 +1,23 @@
 #!/bin/bash
-# Splits a release into chunks, and starts every chunk of a stage at once.
+# Lists the targets of a stage, and starts every batch of a stage at once.
 #
-#   ci-dispatch.sh chunks   --count 20 [--only "<targets>"]
-#   ci-dispatch.sh dispatch --workflow multi-target.yml --title "linux-x86_64 chunk" \
-#                          --chunks "$CHUNKS" [--input name=value] [--inputs-json '{}']
+#   ci-dispatch.sh targets [--only "<targets>"]
+#   ci-dispatch.sh batches --size 35 [--only "<targets>"]
+#   ci-dispatch.sh dispatch --workflow multi-target.yml --title "linux-x86_64 batch" \
+#                          --batches "$BATCHES" [--input name=value] [--inputs-json '{}']
 #
-# chunks   prints the target list of targets.yaml as a JSON array of equally
-#          sized chunks, at most --count of them.
-# dispatch starts one run of the chunk workflow per chunk, all at once. A
-#          chunk whose run is queued or running, or ended in success, is left
-#          alone; a failed one gets its failed jobs re-run.
+# targets prints the target list of targets.yaml as a JSON array, in its
+#         order, the targets of --only alone when given; a name that is not
+#         in the list is an error.
+# batches prints the same list cut into batches of at most --size targets.
+# dispatch starts one run of the batch workflow per batch, all at once. A
+#         batch whose run is queued or running, or ended in success, is left
+#         alone; a failed one gets its failed jobs re-run.
 #
-# A release runs its chunks one after the other (scripts/ci-chain.sh); this
-# starts them all at once, for a stage that has to be repeated quickly.
-# The title of a chunk run is "<title> <i>/<n>", with i counted from 1.
+# A release runs its batches one after the other (scripts/ci-chain.sh), each
+# made of the targets still missing; this starts fixed batches all at once,
+# for a stage that has to be repeated quickly.
+# The title of a batch run is "<title> <i>/<n>", with i counted from 1.
 set -euo pipefail
 
 REPO="${GITHUB_REPOSITORY:-}"
@@ -22,7 +26,7 @@ TARGETS_YAML=scripts/targets.yaml
 MAX_QUEUED=100
 
 Usage() {
-  sed -n '/^# Splits a release/,/^# The title/p' "$0" | sed -e 's/^# \{0,1\}//' >&2
+  sed -n '/^# Lists the targets/,/^# The title/p' "$0" | sed -e 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -30,6 +34,29 @@ Usage() {
 add_input() { # add_input <json object> <name=value>
   jq -cn --argjson inputs "$1" --arg kv "$2" \
     '$inputs + {($kv | split("=")[0]): ($kv | split("=")[1:] | join("="))}'
+}
+
+# The targets of targets.yaml in their order, those of <only> alone, each
+# name once. A name that is not in the list is an error. Prints a JSON array.
+stage_targets() { # stage_targets [<only>]
+  local all want missing
+  all=$(yq -o=json -I=0 '[.targets[] | .ID // .TARGET]' "$TARGETS_YAML")
+  if [ -z "${1:-}" ]; then
+    jq -c . <<<"$all"
+    return 0
+  fi
+  case "$1" in
+    \[*) want=$(jq -e 'if type == "array" then map(tostring) else error("not an array") end' <<<"$1") ;;
+    *) want=$(printf '%s\n' $1 | jq -R . | jq -s .) ;;
+  esac
+  missing=$(jq -cn --argjson all "$all" --argjson want "$want" '$want - $all')
+  if [ "$(jq length <<<"$missing")" -gt 0 ]; then
+    echo "::error::not in $TARGETS_YAML: $(jq -r 'join(" ")' <<<"$missing")" >&2
+    return 1
+  fi
+  # the order of the target list, each name once
+  jq -cn --argjson all "$all" --argjson want "$want" \
+    '$want | map(. as $t | $all | index($t)) | unique | map($all[.])'
 }
 
 # Runs of a workflow that were started by workflow_dispatch at REF, newest
@@ -52,7 +79,7 @@ list_runs() { # list_runs <workflow file>
   return 1
 }
 
-# The chunk runs of this wave that are queued or running.
+# The batch runs of this wave that are queued or running.
 active_count() { # active_count <title>
   jq --arg title "$1 " --arg branch "${REF#refs/*/}" '
     [.[] | select(.headBranch == $branch)
@@ -60,8 +87,8 @@ active_count() { # active_count <title>
          | select(.status != "completed")] | length' <<<"$RUNS"
 }
 
-# "missing", "active <id>" or "<conclusion> <id>" of the newest run of a chunk.
-chunk_state() { # chunk_state <title>
+# "missing", "active <id>" or "<conclusion> <id>" of the newest run of a batch.
+batch_state() { # batch_state <title>
   jq -r --arg title "$1" --arg branch "${REF#refs/*/}" '
     [.[] | select(.displayTitle == $title and .headBranch == $branch)]
     | sort_by(.createdAt) | last
@@ -73,7 +100,7 @@ chunk_state() { # chunk_state <title>
 
 # Starts a workflow. Returns the status of gh after the given attempts,
 # which lie about 20 seconds apart: the dispatch jobs of a release start
-# their chunks at the same time, and the API asks for a minute once a
+# their batches at the same time, and the API asks for a minute once a
 # secondary rate limit is hit.
 trigger() { # trigger <workflow> <ref> <inputs json object> [attempts]
   local kv out attempt
@@ -117,74 +144,62 @@ Cmd=${1:-}
 shift
 
 case "$Cmd" in
-chunks)
-  COUNT=20
+targets)
   ONLY=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      --count) COUNT="$2"; shift 2 ;;
       --only) ONLY="$2"; shift 2 ;;
       *) echo "unknown option $1" >&2; Usage ;;
     esac
   done
-  if ! [[ "$COUNT" =~ ^[1-9][0-9]*$ ]]; then
-    echo "::error::the number of chunks must be a positive whole number, not '$COUNT'"
+  stage_targets "$ONLY"
+  ;;
+
+batches)
+  SIZE=35
+  ONLY=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --size) SIZE="$2"; shift 2 ;;
+      --only) ONLY="$2"; shift 2 ;;
+      *) echo "unknown option $1" >&2; Usage ;;
+    esac
+  done
+  if ! [[ "$SIZE" =~ ^[1-9][0-9]*$ ]]; then
+    echo "::error::the size of a batch must be a positive whole number, not '$SIZE'"
     exit 1
   fi
-  ALL=$(yq -o=json -I=0 '[.targets[] | .ID // .TARGET]' "$TARGETS_YAML")
-  if [ -n "$ONLY" ]; then
-    case "$ONLY" in
-      \[*) WANT=$(jq -e 'if type == "array" then map(tostring) else error("not an array") end' <<<"$ONLY") ;;
-      *) WANT=$(printf '%s\n' $ONLY | jq -R . | jq -s .) ;;
-    esac
-    MISSING=$(jq -n --argjson all "$ALL" --argjson want "$WANT" '$want - $all')
-    if [ "$(jq length <<<"$MISSING")" -gt 0 ]; then
-      echo "::error::not in $TARGETS_YAML: $(jq -r 'join(" ")' <<<"$MISSING")"
-      exit 1
-    fi
-    # the order of the target list, each name once
-    ALL=$(jq -cn --argjson all "$ALL" --argjson want "$WANT" \
-      '$want | map(. as $t | $all | index($t)) | unique | map($all[.])')
-  fi
-  TOTAL=$(jq length <<<"$ALL")
-  if [ "$TOTAL" -eq 0 ]; then
+  ALL=$(stage_targets "$ONLY")
+  if [ "$(jq length <<<"$ALL")" -eq 0 ]; then
     echo "::error::no target to build"
     exit 1
   fi
-  # never more chunks than targets; a remainder goes to the first chunks, so
-  # that no chunk is empty
-  [ "$COUNT" -le "$TOTAL" ] || COUNT=$TOTAL
-  jq -c --argjson n "$COUNT" '
-    length as $total | ($total / $n | floor) as $base | ($total % $n) as $rest
-    | [range(0; $n) as $i
-       | ($i * $base + ([$i, $rest] | min)) as $start
-       | ($base + (if $i < $rest then 1 else 0 end)) as $size
-       | .[$start:$start + $size]]' <<<"$ALL"
+  jq -c --argjson n "$SIZE" '[range(0; length; $n) as $i | .[$i:$i + $n]]' <<<"$ALL"
   ;;
 
 dispatch)
-  WORKFLOW="" TITLE="" CHUNKS="" EXTRA="{}"
+  WORKFLOW="" TITLE="" BATCHES="" EXTRA="{}"
   while [ $# -gt 0 ]; do
     case "$1" in
       --repo) REPO="$2"; shift 2 ;;
       --ref) REF="$2"; shift 2 ;;
       --workflow) WORKFLOW="$2"; shift 2 ;;
       --title) TITLE="$2"; shift 2 ;;
-      --chunks) CHUNKS="$2"; shift 2 ;;
+      --batches) BATCHES="$2"; shift 2 ;;
       --input) EXTRA=$(add_input "$EXTRA" "$2"); shift 2 ;;
       --inputs-json) EXTRA=$(jq -cn --argjson inputs "$EXTRA" --argjson more "$2" '$inputs + $more'); shift 2 ;;
       --max-queued) MAX_QUEUED="$2"; shift 2 ;;
       *) echo "unknown option $1" >&2; Usage ;;
     esac
   done
-  [ -n "$WORKFLOW" ] && [ -n "$TITLE" ] && [ -n "$CHUNKS" ] && [ -n "$REF" ] && [ -n "$REPO" ] || Usage
+  [ -n "$WORKFLOW" ] && [ -n "$TITLE" ] && [ -n "$BATCHES" ] && [ -n "$REF" ] && [ -n "$REPO" ] || Usage
   list_runs "$WORKFLOW"
-  N=$(jq length <<<"$CHUNKS")
+  N=$(jq length <<<"$BATCHES")
   # every run of this title waits in the same concurrency group, which drops
   # what waits beyond its queue
   to_start=0
   for i in $(seq 1 "$N"); do
-    [ "$(chunk_state "$TITLE $i/$N")" = missing ] && to_start=$((to_start + 1))
+    [ "$(batch_state "$TITLE $i/$N")" = missing ] && to_start=$((to_start + 1))
   done
   waiting=$(( $(active_count "$TITLE") + to_start ))
   if [ "$waiting" -gt "$MAX_QUEUED" ]; then
@@ -195,14 +210,14 @@ dispatch)
   note "## Runs of $WORKFLOW ($TITLE i/$N)"
   for i in $(seq 1 "$N"); do
     name="$TITLE $i/$N"
-    chunk=$(jq -c ".[$((i - 1))]" <<<"$CHUNKS")
-    state=$(chunk_state "$name")
-    inputs=$(jq -cn --argjson extra "$EXTRA" --arg name "$name" --arg targets "$chunk" \
+    batch=$(jq -c ".[$((i - 1))]" <<<"$BATCHES")
+    state=$(batch_state "$name")
+    inputs=$(jq -cn --argjson extra "$EXTRA" --arg name "$name" --arg targets "$batch" \
       '$extra + {name: $name, targets: $targets}')
     case "$state" in
       missing)
         if trigger "$WORKFLOW" "$REF" "$inputs"; then
-          started=$((started + 1)); note "- $name: started, $(jq length <<<"$chunk") targets"
+          started=$((started + 1)); note "- $name: started, $(jq length <<<"$batch") targets"
         else
           failed=$((failed + 1)); note "- $name: not started"
         fi
@@ -214,7 +229,7 @@ dispatch)
         skipped=$((skipped + 1)); note "- $name: done"
         ;;
       *)
-        # a run that did not succeed is re-run; a chunk that GitHub refuses
+        # a run that did not succeed is re-run; a batch that GitHub refuses
         # to re-run is started again
         mode=all
         case "$state" in failure*) mode=failed ;; esac
