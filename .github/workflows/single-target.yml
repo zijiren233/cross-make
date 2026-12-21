@@ -19,6 +19,7 @@ on:
           - linux-powerpc64le
           - linux-s390x
           - darwin-aarch64
+          - darwin-x86_64
           - windows-x86_64
           - windows-arm64
       tag:
@@ -90,6 +91,7 @@ jobs:
       docker-image: ${{ steps.config.outputs.docker-image }}
       use-qemu: ${{ steps.config.outputs.use-qemu }}
       clang-host: ${{ steps.config.outputs.clang-host }}
+      osx-architectures: ${{ steps.config.outputs.osx-architectures }}
       test-runner: ${{ steps.config.outputs.test-runner }}
       sources-cache-key: ${{ inputs.sources-cache-key || steps.cache-key.outputs.key }}
       released: ${{ steps.released.outputs.released }}
@@ -158,6 +160,12 @@ jobs:
               ;;
             darwin-aarch64)
               echo "runs-on=macos-26" >> $GITHUB_OUTPUT
+              ;;
+            # macOS x86_64 clang: a universal build, with the clang of Xcode, on an arm64 mac
+            darwin-x86_64)
+              echo "runs-on=macos-26" >> $GITHUB_OUTPUT
+              echo "clang-host=universal-apple-darwin" >> $GITHUB_OUTPUT
+              echo "osx-architectures=arm64;x86_64" >> $GITHUB_OUTPUT
               ;;
             # windows-hosted clang: cross-build on linux, test on windows
             windows-x86_64)
@@ -385,22 +393,38 @@ jobs:
                 ${EXTRA_FLAGS} \
                 -T "${{ inputs.target }}"'
 
+      # The builder is the compiler of the machine, except for a macOS host
+      # that is not the machine: the wrappers over the clang of Xcode build
+      # for its architectures (scripts/darwin-host-wrappers.sh), and LLVM is
+      # configured for the same ones.
       - name: Build (macOS)
         if: startsWith(inputs.platform, 'darwin')
         working-directory: /Volumes/cross
+        env:
+          WRAPPER_HOST: ${{ needs.setup.outputs.clang-host }}
+          OSX_ARCHITECTURES: ${{ needs.setup.outputs.osx-architectures }}
         run: |
           find "${{ github.workspace }}/sources" -type f -exec touch {} +
-          bash scripts/build.sh \
-            -LDPl \
-            -c "gcc-16" \
-            -x "g++-16" \
-            -a \
-            -S "${{ github.workspace }}/sources" \
-            -R /Volumes/orig \
-            -o "${{ github.workspace }}/dist" \
-            ${{ inputs.target == 'clang' && '-e clang' || '' }} \
-            ${{ inputs.extra-build-flags }} \
-            -T "${{ inputs.target }}"
+          CC=gcc-16
+          CXX=g++-16
+          if [ -n "$WRAPPER_HOST" ]; then
+            bash scripts/darwin-host-wrappers.sh "$WRAPPER_HOST" "${{ github.workspace }}/toolchains/host"
+            export PATH="${{ github.workspace }}/toolchains/host/bin:$PATH"
+            CC="$WRAPPER_HOST-gcc"
+            CXX="$WRAPPER_HOST-g++"
+          fi
+          CMAKE_OSX_ARCHITECTURES="$OSX_ARCHITECTURES" \
+            bash scripts/build.sh \
+              -LDPl \
+              -c "$CC" \
+              -x "$CXX" \
+              -a \
+              -S "${{ github.workspace }}/sources" \
+              -R /Volumes/orig \
+              -o "${{ github.workspace }}/dist" \
+              ${{ inputs.target == 'clang' && '-e clang' || '' }} \
+              ${{ inputs.extra-build-flags }} \
+              -T "${{ inputs.target }}"
 
       - name: Name clang artifact after the platform
         if: inputs.target == 'clang' && !startsWith(inputs.platform, 'windows')

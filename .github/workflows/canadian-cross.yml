@@ -19,6 +19,7 @@ on:
         options:
           - linux-aarch64
           - linux-x86_64
+          - darwin-aarch64
         default: linux-aarch64
       chunks:
         description: "Number of runs of canadian-cross-multi.yml to split the target list into"

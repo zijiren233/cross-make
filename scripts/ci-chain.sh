@@ -12,7 +12,8 @@
 #                      [--input name=value]...
 #
 # stages prints the stages that follow the cross chunks of a platform: the
-#        Canadian builds of the hosts, then the native build.
+#        Canadian builds of the hosts its starter names (DEFAULT_HOSTS), then,
+#        on Linux, the native build.
 # release-platform prints the release platform of a Canadian host.
 # start  starts chunk 1 of a stage, at REF.
 # next   runs in the last job of a chunk and starts the run that follows. The
@@ -34,7 +35,6 @@ REPO="${GITHUB_REPOSITORY:-}"
 REF="${GITHUB_REF:-}"
 RUN_ID="${GITHUB_RUN_ID:-}"
 DRY_RUN="${CI_CHAIN_DRY_RUN:-}"
-DEFAULT_HOSTS="x86_64-w64-mingw32 x86_64-linux-musl loongarch64-linux-musl s390x-linux-musl powerpc64-linux-musl powerpc64le-linux-musl mips64-linux-musl mips64el-linux-musl riscv64-linux-musl"
 
 Usage() {
   sed -n '/^# Runs the stages/,/^# everywhere/p' "$0" | sed -e 's/^# \{0,1\}//' >&2
@@ -79,6 +79,8 @@ release_platform() { # release_platform <host>
   local host=$1
   if [[ "$host" =~ ^([^-]+)-w64-mingw32$ ]]; then
     echo "windows-${BASH_REMATCH[1]}"
+  elif [[ "$host" =~ ^([^-]+)-apple-darwin ]]; then
+    echo "darwin-${BASH_REMATCH[1]}"
   elif [[ "$host" =~ ^([^-]+)-unknown-(freebsd[0-9]*|netbsd[a-z]*)$ ]]; then
     echo "${BASH_REMATCH[2]}-${BASH_REMATCH[1]}"
   elif [[ "$host" =~ ^([^-]+)-([^-]+)-([^-]+)-([^-]+)$ ]]; then
@@ -88,6 +90,15 @@ release_platform() { # release_platform <host>
   else
     echo "linux-${host%%-*}"
   fi
+}
+
+# The Canadian hosts of a build platform: the DEFAULT_HOSTS of its starter
+# workflow, build-on-<platform>.yml. Read with sed: the job of the starter
+# that asks has no yq installed.
+platform_hosts() { # platform_hosts <platform>
+  local starter="${0%/*}/../.github/workflows/build-on-$1.yml"
+  [ -f "$starter" ] || { echo "::error::no starter workflow for the platform $1" >&2; return 1; }
+  sed -n 's/^  DEFAULT_HOSTS: "\(.*\)"$/\1/p' "$starter"
 }
 
 # How often the targets of a chunk that got no run are started again.
@@ -289,10 +300,16 @@ stages)
   if [ -z "$TAG" ] && [[ "$REF" == refs/tags/* ]]; then TAG="${REF#refs/tags/}"; fi
   [ -n "$TAG" ] || { echo "::error::the native and Canadian builds need a release tag"; exit 1; }
   out=""
-  for host in $DEFAULT_HOSTS; do
+  hosts=$(platform_hosts "$PLATFORM")
+  for host in $hosts; do
     out="${out:+$out>}canadian-cross-multi.yml:host=$host;build-platform=$PLATFORM;release-platform=$(release_platform "$host");tag=$TAG"
   done
-  echo "$out>native-multi.yml:build-platform=$PLATFORM;tag=$TAG"
+  # a native toolchain runs on the target itself and is built on a runner of
+  # the system of the targets: Linux alone has them
+  case "$PLATFORM" in
+    linux-*) out="${out:+$out>}native-multi.yml:build-platform=$PLATFORM;tag=$TAG" ;;
+  esac
+  echo "$out"
   ;;
 
 release-platform)

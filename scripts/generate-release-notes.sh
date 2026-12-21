@@ -130,6 +130,7 @@ clang_table() {
   echo "| \`clang-linux-x86_64.tgz\` | Linux x86_64 |"
   echo "| \`clang-linux-aarch64.tgz\` | Linux aarch64 |"
   echo "| \`clang-darwin-aarch64.tgz\` | macOS aarch64 |"
+  echo "| \`clang-darwin-x86_64.tgz\` | macOS x86_64 |"
   echo "| \`clang-win-x86_64.zip\` | Windows x86_64 |"
   echo "| \`clang-win-aarch64.zip\` | Windows aarch64 |"
   echo ""
@@ -177,7 +178,7 @@ if [ -z "$PLATFORM" ]; then
   echo "| Platform | Architecture |"
   echo "|----------|--------------|"
   echo "| Linux | x86_64, aarch64, armv7, loongarch64, s390x, powerpc64, powerpc64le, mips64, mips64el, riscv64 |"
-  echo "| macOS | aarch64 |"
+  echo "| macOS | aarch64, x86_64 |"
   echo "| Windows | x86_64 |"
   echo ""
   exit 0

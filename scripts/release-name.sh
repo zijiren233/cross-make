@@ -60,18 +60,19 @@ release_name() {
 }
 
 # The host platforms of a release: those of the starters that a tag push
-# runs, the release platforms of the Canadian hosts, and native.
+# runs, the release platforms of the Canadian hosts they name (DEFAULT_HOSTS),
+# and native.
 host_platforms() {
   local f host
   local workflows="${0%/*}/../.github/workflows"
   for f in "$workflows"/build-on-*.yml; do
-    # the clang starter covers five platforms, none of them its own
+    # the clang starter covers the clang platforms, none of them its own
     if [ "$(yq '.on.push.tags[0] // ""' "$f")" != "" ] && [ "${f##*/}" != "build-on-clang.yml" ]; then
       basename "$f" .yml | sed 's/^build-on-//'
+      for host in $(yq '.env.DEFAULT_HOSTS // ""' "$f"); do
+        "${0%/*}"/ci-chain.sh release-platform "$host"
+      done
     fi
-  done
-  for host in $(yq '.env.DEFAULT_HOSTS // ""' "$workflows/build-on-linux-aarch64.yml"); do
-    "${0%/*}"/ci-chain.sh release-platform "$host"
   done
   echo native
 }
