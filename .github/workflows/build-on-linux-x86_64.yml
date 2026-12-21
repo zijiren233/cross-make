@@ -8,11 +8,11 @@ on:
         required: false
         type: string
         default: ""
-      chunks:
-        description: "Number of runs of multi-target.yml to split the target list into"
+      batch-size:
+        description: "Number of targets a run of multi-target.yml builds at most"
         required: false
         type: string
-        default: "20"
+        default: "35"
       targets:
         description: 'Targets to build (JSON array or space-separated names, empty for all)'
         required: false
@@ -29,40 +29,24 @@ on:
         type: boolean
         default: false
 
-# starting the chunks needs actions: write; they release by themselves
+# starting the batches needs actions: write; they release by themselves
 permissions:
   contents: read
   actions: write
 
 jobs:
-  chunks:
-    name: Split the target list
-    runs-on: ubuntu-slim
-    outputs:
-      chunks: ${{ steps.chunks.outputs.chunks }}
-      count: ${{ steps.chunks.outputs.count }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - id: chunks
-        uses: ./.github/actions/list-chunks
-        with:
-          count: ${{ inputs.chunks || '20' }}
-          targets: ${{ inputs.targets || '' }}
-
-  # The first chunk starts the second when it has ended, and so on
-  # (scripts/ci-chain.sh): one chunk at a time, none waiting in a queue.
+  # The first batch starts the second when it has ended, and so on
+  # (scripts/ci-chain.sh): one batch at a time, none waiting in a queue.
   dispatch:
     name: Start the chain
-    needs: chunks
     runs-on: ubuntu-slim
     steps:
       - uses: actions/checkout@v4
 
-      - name: Start the first chunk
+      - name: Start the first batch
         env:
           GH_TOKEN: ${{ github.token }}
-          COUNT: ${{ needs.chunks.outputs.count }}
+          BATCH_SIZE: ${{ inputs.batch-size || '35' }}
           TAG: ${{ inputs.tag }}
           ONLY: ${{ inputs.targets || '' }}
           EXTRA_BUILD_FLAGS: ${{ inputs.extra-build-flags }}
@@ -80,8 +64,8 @@ jobs:
             --repo "${{ github.repository }}" \
             --ref "${{ github.ref }}" \
             --workflow multi-target.yml \
-            --title "linux-x86_64 chunk" \
-            --count "$COUNT" \
+            --title "linux-x86_64 batch" \
+            --batch-size "$BATCH_SIZE" \
             --input "platform=linux-x86_64" \
             --input "tag=$TAG" \
             ${ONLY:+--only "$ONLY"} \

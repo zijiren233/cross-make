@@ -21,11 +21,11 @@ on:
           - linux-x86_64
           - darwin-aarch64
         default: linux-aarch64
-      chunks:
-        description: "Number of runs of canadian-cross-multi.yml to split the target list into"
+      batch-size:
+        description: "Number of targets a run of canadian-cross-multi.yml builds at most"
         required: false
         type: string
-        default: "20"
+        default: "35"
       targets:
         description: 'Targets to build (JSON array or space-separated names, empty for all)'
         required: false
@@ -37,7 +37,7 @@ on:
         type: boolean
         default: false
 
-# starting the chunks needs actions: write; they release by themselves
+# starting the batches needs actions: write; they release by themselves
 permissions:
   contents: read
   actions: write
@@ -65,38 +65,24 @@ jobs:
         run: |
           echo "release_platform=$(./scripts/ci-chain.sh release-platform "$HOST_INPUT")" >> $GITHUB_OUTPUT
 
-  chunks:
-    name: Split the target list
-    runs-on: ubuntu-slim
-    outputs:
-      chunks: ${{ steps.chunks.outputs.chunks }}
-      count: ${{ steps.chunks.outputs.count }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - id: chunks
-        uses: ./.github/actions/list-chunks
-        with:
-          count: ${{ inputs.chunks || '20' }}
-          targets: ${{ inputs.targets || '' }}
-
-  # The first chunk starts the second when it has ended, and so on
-  # (scripts/ci-chain.sh): one chunk at a time, none waiting in a queue.
+  # The first batch starts the second when it has ended, and so on
+  # (scripts/ci-chain.sh): one batch at a time, none waiting in a queue. A
+  # batch takes the targets that are still missing, up to the size.
   dispatch:
     name: Start the chain
-    needs: [init, chunks]
+    needs: init
     runs-on: ubuntu-slim
     steps:
       - uses: actions/checkout@v4
 
-      - name: Start the first chunk
+      - name: Start the first batch
         env:
           GH_TOKEN: ${{ github.token }}
-          COUNT: ${{ needs.chunks.outputs.count }}
+          BATCH_SIZE: ${{ inputs.batch-size || '35' }}
           TAG: ${{ needs.init.outputs.tag }}
           HOST: ${{ inputs.host }}
           PLATFORM: ${{ inputs.platform }}
-          RELEASE_PLATFORM: ${{ needs.init.outputs.release-platform }}
+          RELEASE_PLATFORM: ${{ needs.init.outputs.release_platform }}
           ONLY: ${{ inputs.targets || '' }}
           FORCE_INPUT: ${{ inputs.force }}
         run: |
@@ -108,8 +94,8 @@ jobs:
             --repo "${{ github.repository }}" \
             --ref "${{ github.ref }}" \
             --workflow canadian-cross-multi.yml \
-            --title "canadian $PLATFORM $HOST chunk" \
-            --count "$COUNT" \
+            --title "canadian $PLATFORM $HOST batch" \
+            --batch-size "$BATCH_SIZE" \
             --input "tag=$TAG" \
             --input "host=$HOST" \
             --input "build-platform=$PLATFORM" \
