@@ -318,6 +318,16 @@ jobs:
           # Physical disk for orig directory (case-sensitive for FreeBSD/NetBSD)
           diskutil apfs addVolume $DISK "Case-sensitive APFS" orig
           rsync -a --exclude=sources ./ /Volumes/cross/
+          # The toolchain is installed onto this volume too: eight headers of
+          # the Linux kernel differ in case only (xt_MARK.h and xt_mark.h and
+          # the like), which a case-insensitive volume merges into one file
+          mkdir /Volumes/cross/dist
+          touch /Volumes/cross/dist/.case-sensitive /Volumes/cross/dist/.CASE-SENSITIVE
+          if [ /Volumes/cross/dist/.case-sensitive -ef /Volumes/cross/dist/.CASE-SENSITIVE ]; then
+            echo "::error::/Volumes/cross/dist is case-insensitive: the kernel headers of Linux would be merged"
+            exit 1
+          fi
+          rm /Volumes/cross/dist/.case-sensitive /Volumes/cross/dist/.CASE-SENSITIVE
 
       # For Linux with QEMU
       - name: Set up QEMU
@@ -396,7 +406,9 @@ jobs:
       # The builder is the compiler of the machine, except for a macOS host
       # that is not the machine: the wrappers over the clang of Xcode build
       # for its architectures (scripts/darwin-host-wrappers.sh), and LLVM is
-      # configured for the same ones.
+      # configured for the same ones. The toolchain is installed onto the
+      # case-sensitive volume, where headers that differ in case only stay
+      # two files; only its archive goes to the workspace.
       - name: Build (macOS)
         if: startsWith(inputs.platform, 'darwin')
         working-directory: /Volumes/cross
@@ -421,10 +433,12 @@ jobs:
               -a \
               -S "${{ github.workspace }}/sources" \
               -R /Volumes/orig \
-              -o "${{ github.workspace }}/dist" \
+              -o /Volumes/cross/dist \
               ${{ inputs.target == 'clang' && '-e clang' || '' }} \
               ${{ inputs.extra-build-flags }} \
               -T "${{ inputs.target }}"
+          mkdir -p "${{ github.workspace }}/dist"
+          cp /Volumes/cross/dist/*.tgz "${{ github.workspace }}/dist/"
 
       - name: Name clang artifact after the platform
         if: inputs.target == 'clang' && !startsWith(inputs.platform, 'windows')

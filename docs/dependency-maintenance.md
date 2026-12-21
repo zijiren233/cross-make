@@ -80,7 +80,7 @@ Check before you start:
 
 - GNU make and GNU patch (`gmake`, `gpatch` on macOS), Python 3, `curl`, `git`, `rpm2cpio` for section 3.9.
 - Free disk space. One build takes about ten gigabytes; the apply tests of section 3.4 extract every tarball once.
-- On macOS, a case-sensitive volume for the work directories. glibc 2.39 and later cannot be patched on a case-insensitive filesystem (section 8).
+- On macOS, a case-sensitive volume for the work directories and for the output directory. glibc 2.39 and later cannot be patched on a case-insensitive filesystem (section 8), and eight headers of the Linux kernel differ in case only, which a case-insensitive volume merges into one file (`xt_MARK.h` and `xt_mark.h` and the like).
 - The host prerequisites of the builds are the package lists of the Linux and macOS jobs in `.github/workflows/single-target.yml`.
 
 Done when `git status --short` prints nothing in both checkouts and the rule for porting is written down.
@@ -858,7 +858,7 @@ What the workflows require:
 
 - The sources cache key is `sources-<key>-<target>`. The namespace is shared by all workflows, and a per-target source set saved under the key without the target suffix was restored by every other job.
 - A dispatch with `target=clang` ran in GCC mode until the workflow passed `-e clang` itself.
-- macOS jobs create case-sensitive volumes for the work and source directories.
+- macOS jobs create case-sensitive volumes for the work and source directories and install the toolchain onto that volume: eight headers of the Linux kernel differ in case only, and the workspace volume merges them. Only the archive goes back to the workspace, and the step that makes the volumes checks that the directory of the output tells the two cases apart.
 - Workflows that start other workflows need `permissions: actions: write`, and uploads need `contents: write`.
 - A step output reaches the jobs that follow only when its job declares it under `outputs:`; one the job does not declare arrives empty, without an error. The clang package of `darwin-x86_64` was built for arm64 alone that way on 2026-12-21: the build got no architecture, and it took a universal build of one and a half hours to show. `build.sh` stops at once now when the compiler of a clang build is the one for both architectures of macOS and no architecture is named.
 - A workflow can be started with `gh workflow run` only when its file is on the default branch of the repository; the run then takes the file from the ref it is started at.
@@ -877,6 +877,8 @@ What the workflows require:
 Each entry is a symptom, its cause, and what to do.
 
 **`File ADVISORIES is not a regular file -- refusing to patch`.** The tree is on a case-insensitive filesystem. Move the work directory to a case-sensitive volume.
+
+**A toolchain built on macOS holds `linux/netfilter/xt_MARK.h` with the definitions of `xt_mark.h` in it, and no `xt_mark.h`.** The output directory was on a case-insensitive volume, where the two files of each of the eight pairs of kernel headers that differ in case only become one. Jobs on Linux are not affected. Build with `-o` on a case-sensitive volume; the jobs install to `/Volumes/cross/dist` since 2026-12-21. What the archive cannot change: unpacked on a case-insensitive volume, the two files merge again, whichever the archive holds.
 
 **`SOURCES FAILED` right after the build starts.** A download failed; search the log for `curl:`. `musl.libc.org` times out now and then, and `curl --retry` does not retry on SSL errors. `git.savannah.gnu.org` refuses TLS connections from some networks. Download the file with retries into the sources directory, check the hash, and start again. The same message appears when two builds share an empty sources directory.
 
