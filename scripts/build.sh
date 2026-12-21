@@ -1062,6 +1062,17 @@ function BuildClang() {
       ;;
     esac
   fi
+  # a compiler for both architectures of macOS (scripts/darwin-host-wrappers.sh
+  # with universal-apple-darwin) builds LLVM for the architectures cmake is
+  # told of; without them the package would run on the machine alone
+  case "${CC}" in
+    universal-apple-darwin-*)
+      if [ -z "$CMAKE_OSX_ARCHITECTURES" ]; then
+        echo "error: the compiler ${CC} is universal, but CMAKE_OSX_ARCHITECTURES names no architecture"
+        exit 1
+      fi
+      ;;
+  esac
 
   echo "========================================"
   echo "Clang Toolchain Build (LLVM ${LLVM_VER})"
