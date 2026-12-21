@@ -41,6 +41,11 @@ permissions:
   contents: read
   actions: write
 
+# the hosts whose toolchains the last chunk starts: cross-compiled on this
+# platform, released under these platforms (scripts/ci-chain.sh)
+env:
+  DEFAULT_HOSTS: "x86_64-apple-darwin"
+
 jobs:
   chunks:
     name: Split the target list
@@ -58,7 +63,9 @@ jobs:
           targets: ${{ inputs.targets || '' }}
 
   # The first chunk starts the second when it has ended, and so on
-  # (scripts/ci-chain.sh): one chunk at a time, none waiting in a queue.
+  # (scripts/ci-chain.sh): one chunk at a time, none waiting in a queue. The
+  # last chunk starts the Canadian build of the macOS x86_64 host, which
+  # takes its target compilers from the toolchains just released.
   dispatch:
     name: Start the chain
     needs: chunks
@@ -83,12 +90,14 @@ jobs:
           if [ "$FORCE_INPUT" = "true" ]; then
             FORCE=(--input "force=true")
           fi
+          AFTER=$(./scripts/ci-chain.sh stages --platform darwin-aarch64 --tag "$TAG")
           ./scripts/ci-chain.sh start \
             --repo "${{ github.repository }}" \
             --ref "${{ github.ref }}" \
             --workflow multi-target.yml \
             --title "darwin-aarch64 chunk" \
             --count "$COUNT" \
+            --after "$AFTER" \
             --input "platform=darwin-aarch64" \
             --input "tag=$TAG" \
             ${ONLY:+--only "$ONLY"} \

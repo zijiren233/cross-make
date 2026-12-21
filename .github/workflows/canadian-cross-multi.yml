@@ -28,6 +28,7 @@ on:
         options:
           - linux-aarch64
           - linux-x86_64
+          - darwin-aarch64
       release-platform:
         description: "Release platform (derived from HOST)"
         required: true

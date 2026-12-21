@@ -359,6 +359,8 @@ function Help() {
   echo "-D: disable log print date prefix"
   echo "-P: disable log print target prefix"
   echo "-b: enable ccache"
+  echo "CMAKE_OSX_ARCHITECTURES in the environment: the architectures of the clang tools on macOS,"
+  echo "    as arm64;x86_64 for a universal build (the clang package of darwin-x86_64)"
 }
 
 function ParseArgs() {
@@ -607,6 +609,7 @@ LLVM_VER = ${LLVM_VER}
 MUSL_VER = ${MUSL_VER}
 MINGW_VER = ${MINGW_VER}
 $(if [ -n "$CANADIAN_HOST" ]; then echo "CLANG_HOST_TRIPLE = ${CANADIAN_HOST}"; fi)
+$(if [ -n "$CMAKE_OSX_ARCHITECTURES" ]; then echo "CMAKE_OSX_ARCHITECTURES = ${CMAKE_OSX_ARCHITECTURES}"; fi)
 LINUX_VER = ${LINUX_VER}
 ZSTD_VER = ${ZSTD_VER}
 ZLIB_VER = ${ZLIB_VER}
@@ -789,6 +792,35 @@ function GccSmoke() {
   echo "gcc smoke OK (${TARGET})"
 }
 
+# The Mach-O files of a dist for a macOS host must be of the architecture of
+# the host alone: a Canadian build compiles the host side with the wrappers
+# over the tools of Xcode (scripts/darwin-host-wrappers.sh), and a tool they
+# do not cover turns out a file of the machine. The compiler cannot run here,
+# so this is all a build for a macOS host checks.
+# Usage: MachOArchSmoke <dist_dir> <host>
+function MachOArchSmoke() {
+  local arch
+  case "$2" in
+    x86_64-*) arch=x86_64 ;;
+    aarch64-* | arm64-*) arch=arm64 ;;
+    *) return 0 ;;
+  esac
+  local macho bad
+  macho=$(find "$1" -type f -exec file {} + | grep 'Mach-O' || true)
+  if [ -z "$macho" ]; then
+    echo "macos host smoke error: no Mach-O file in $1"
+    return 1
+  fi
+  # a line of file ends with the architecture; a universal file names more than one
+  bad=$({ grep -v -E " ${arch}\$" <<<"$macho"; grep 'universal' <<<"$macho"; } | grep . || true)
+  if [ -n "$bad" ]; then
+    echo "macos host smoke error: Mach-O files that are not $arch alone:"
+    echo "$bad"
+    return 1
+  fi
+  echo "macos host smoke OK ($arch, $(wc -l <<<"$macho" | tr -d ' ') Mach-O files)"
+}
+
 function TestCrossCXX() {
   COMPILER="$@"
   if [ -z "$COMPILER" ]; then
@@ -888,6 +920,13 @@ function Build() {
 
     # Check/build required cross compilers
     # 1. HOST cross compiler (BUILD -> HOST)
+    # a macOS host has no cross toolchain of its own on a Mac: the wrappers
+    # over the tools of Xcode stand in for it
+    if ! CheckCrossCompiler "$HOST_ID" && [[ "$HOST_TARGET" == *-apple-darwin ]]; then
+      echo "No cross compiler for the macOS host $HOST_TARGET: making the wrappers over the tools of Xcode"
+      bash "${SCRIPT_DIR}/darwin-host-wrappers.sh" "$HOST_TARGET" \
+        "${DIST}/${DIST_NAME_PREFIX}${HOST_ID}-cross${CROSS_DIST_NAME_SUFFIX}"
+    fi
     if ! CheckCrossCompiler "$HOST_ID"; then
       if [ -n "$CANADIAN_ONLY" ]; then
         echo "Error: HOST cross compiler not found: ${HOST_TARGET}-gcc"
@@ -921,6 +960,7 @@ function Build() {
     OUTPUT="${CANADIAN_DIST_NAME}" HOST="${HOST_TARGET}" NATIVE="" WriteConfig "export PATH=$PATH"
 
     if RunMake "${CANADIAN_DIST_NAME}" "${CANADIAN_DIST_NAME}.log" "${DIST_NAME_PREFIX}${TARGET}-canadian"; then
+      MachOArchSmoke "${CANADIAN_DIST_NAME}" "${HOST_TARGET}" || exit 1
       echo "build canadian cross ${DIST_NAME_PREFIX}${TARGET} success"
       echo "Note: The produced compiler runs on ${HOST_TARGET} and targets ${TARGET}"
     else
@@ -1038,6 +1078,19 @@ function BuildClang() {
 
   if RunMake "${DIST_NAME}" "${DIST_NAME}.log" "clang"; then
     echo "build clang toolchain success"
+    # a universal build: every tool carries each architecture cmake was asked for
+    if [ -n "$CMAKE_OSX_ARCHITECTURES" ]; then
+      local tool arch
+      for tool in clang clang++ clang-cl lld ld.lld llvm-ar llvm-ranlib; do
+        for arch in ${CMAKE_OSX_ARCHITECTURES//;/ }; do
+          if ! lipo -archs "${DIST_NAME}/clang/bin/${tool}" | grep -qw "${arch}"; then
+            echo "macos arch smoke error: clang/bin/${tool} is not built for ${arch}"
+            return 1
+          fi
+        done
+      done
+      echo "macos arch smoke OK (${CMAKE_OSX_ARCHITECTURES})"
+    fi
     for tool in clang-cl lld-link ld.lld llvm-rc llvm-dlltool; do
       if [ ! -e "${DIST_NAME}/clang/bin/${tool}" ]; then
         echo "warning: ${tool} missing from clang/bin"

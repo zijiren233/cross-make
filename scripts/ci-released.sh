@@ -8,7 +8,8 @@
 # and for a toolchain the release of its host platform and system, of the
 # native builds when there is no platform. The asset of a cross toolchain is
 # <target>-cross.tgz or .zip, of a native build <target>-native*, of clang
-# clang-<platform>*; an asset split into numbered parts counts by them.
+# clang-<platform>*, the package of the platform; an asset split into numbered
+# parts counts by them.
 # Without a tag, on a ref that is no tag, nothing is released. A release
 # that cannot be read counts as empty: the target is built again and its
 # upload replaces the asset.
@@ -34,7 +35,16 @@ fi
 RELEASE="$TAG"
 PREFIX="$TARGET-cross."
 case "$TARGET" in
-  clang) PREFIX="clang-" ;;
+  clang)
+    # the package of a platform is clang-<platform>, Windows as win and its
+    # arm64 as aarch64; without a platform any package counts
+    case "$PLATFORM" in
+      "") PREFIX="clang-" ;;
+      windows-x86_64) PREFIX="clang-win-x86_64." ;;
+      windows-arm64) PREFIX="clang-win-aarch64." ;;
+      *) PREFIX="clang-$PLATFORM." ;;
+    esac
+    ;;
   *-native) PREFIX="$TARGET" ;;
 esac
 # the release of a target depends on its system too

@@ -20,8 +20,9 @@ on:
         required: true
         type: choice
         options:
-          - linux-aarch64
           - linux-x86_64
+          - linux-aarch64
+          - darwin-aarch64
       release-platform:
         description: "Release platform (derived from HOST)"
         required: true
@@ -143,6 +144,9 @@ jobs:
               echo "docker-platform=linux/arm64" >> $GITHUB_OUTPUT
               echo "docker-image=arm64v8/alpine:latest" >> $GITHUB_OUTPUT
               ;;
+            darwin-aarch64)
+              echo "runs-on=macos-26" >> $GITHUB_OUTPUT
+              ;;
           esac
 
   build:
@@ -152,6 +156,44 @@ jobs:
     runs-on: ${{ needs.setup.outputs.runs-on }}
     steps:
       - uses: actions/checkout@v4
+
+      # For macOS: Install dependencies via brew
+      - name: Init Dependencies (macOS)
+        if: startsWith(inputs.build-platform, 'darwin')
+        run: |
+          xcrun simctl delete all || true
+          sudo rm -rf ~/Library/Developer/CoreSimulator/Caches/* || true
+          sudo defaults -currentHost write /Library/Preferences/com.apple.powerlogd SMCMonitorCadence 0 || true
+          sudo launchctl unload -w /System/Library/LaunchDaemons/com.apple.PerfPowerServices.plist || true
+          sudo killall PerfPowerServices || true
+          sudo launchctl bootout system/com.apple.PerfPowerServices 2>/dev/null || true
+          sudo launchctl bootout system/com.apple.metadata.mds 2>/dev/null || true
+
+          wget https://github.com/biscuitehh/yeetd/releases/download/1.0/yeetd-normal.pkg
+          sudo installer -pkg yeetd-normal.pkg -target /
+          defaults write dev.biscuit.yeetd killapsd true
+          yeetd &
+
+          brew install \
+            bash \
+            make \
+            gnu-sed \
+            gawk \
+            gpatch \
+            coreutils \
+            findutils \
+            gcc@16 \
+            perl \
+            libtool \
+            bison \
+            texinfo \
+            yq \
+            rsync \
+            vmtouch
+
+          # Lock gcc/g++ in memory for faster access
+          GCC_PREFIX=$(brew --prefix gcc@16)
+          sudo vmtouch -l -h -f -d "$GCC_PREFIX"
 
       # Try cache first
       - name: Restore sources cache
@@ -172,10 +214,21 @@ jobs:
           path: sources
 
       # If cache miss and no artifact, download directly
-      - name: Download sources
-        if: steps.cache.outputs.cache-hit != 'true' && needs.setup.outputs.sources-artifact == ''
+      - name: Download sources (Linux)
+        if: steps.cache.outputs.cache-hit != 'true' && needs.setup.outputs.sources-artifact == '' && startsWith(inputs.build-platform, 'linux')
         run: |
           sudo wget -qO /usr/local/bin/yq "https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64"
+          sudo chmod +x /usr/local/bin/yq
+          bash ./scripts/sources.sh download -S sources
+
+      - name: Download sources (macOS)
+        if: steps.cache.outputs.cache-hit != 'true' && needs.setup.outputs.sources-artifact == '' && startsWith(inputs.build-platform, 'darwin')
+        run: |
+          case "${{ runner.os }}-${{ runner.arch }}" in
+            macOS-ARM64) YQ=yq_darwin_arm64;;
+            macOS-X64) YQ=yq_darwin_amd64;;
+          esac
+          sudo wget -qO /usr/local/bin/yq "https://github.com/mikefarah/yq/releases/latest/download/$YQ"
           sudo chmod +x /usr/local/bin/yq
           bash ./scripts/sources.sh download -S sources
 
@@ -188,7 +241,24 @@ jobs:
           path: sources
           key: ${{ needs.setup.outputs.sources-cache-key }}
 
+      # For macOS: Create case-sensitive volumes for work and orig directories
+      - name: Create Case-sensitive volumes (macOS)
+        if: startsWith(inputs.build-platform, 'darwin')
+        run: |
+          diskutil list
+          # Locate the APFS container backing the system volume; hard-coded
+          # disk numbers rot as runner images change layout
+          DISK=$(diskutil info / | awk '/Part of Whole/ {print $4}')
+          echo "Using APFS container: $DISK"
+          diskutil apfs addVolume $DISK "Case-sensitive APFS" cross
+          # Physical volume for orig directory (case-sensitive for FreeBSD/NetBSD)
+          diskutil apfs addVolume $DISK "Case-sensitive APFS" orig
+          rsync -a --exclude=sources ./ /Volumes/cross/
+
+      # a macOS host has no cross toolchain of its own: build.sh makes the
+      # wrappers over the tools of Xcode for it
       - name: Download HOST cross compiler
+        if: ${{ !endsWith(inputs.host, '-apple-darwin') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -244,6 +314,7 @@ jobs:
           ls -la toolchains/target/bin/ | head -20
 
       - name: Build Canadian Cross (Alpine Docker)
+        if: startsWith(inputs.build-platform, 'linux')
         run: |
           HOST="${{ inputs.host }}"
           TARGET="${{ inputs.target }}"
@@ -296,6 +367,26 @@ jobs:
                 -H '${HOST}' \
                 -T '${TARGET}'
             "
+
+      # The host side is compiled by the wrappers over the tools of Xcode that
+      # build.sh makes for a macOS host; the target libraries by the cross
+      # compiler of the target, which runs here. Nothing of the host runs.
+      - name: Build Canadian Cross (macOS)
+        if: startsWith(inputs.build-platform, 'darwin')
+        working-directory: /Volumes/cross
+        run: |
+          find "${{ github.workspace }}/sources" -type f -exec touch {} +
+          PATH="${{ github.workspace }}/toolchains/target/bin:$PATH" \
+            bash scripts/build.sh \
+              -LDPlK \
+              -c "gcc-16" \
+              -x "g++-16" \
+              -a \
+              -S "${{ github.workspace }}/sources" \
+              -R /Volumes/orig \
+              -o "${{ github.workspace }}/dist" \
+              -H "${{ inputs.host }}" \
+              -T "${{ inputs.target }}"
 
       - name: Rename output files
         run: |

@@ -247,7 +247,14 @@ LLVM_CORE_CONFIG = $(LLVM_CONFIG) \
 	-DLLVM_INSTALL_TOOLCHAIN_ONLY=ON \
 	-DLLVM_TARGETS_TO_BUILD='$(subst $(subst ,, ),;,$(call llvm_targets,$(TARGETS)))'
 
+# The package for the macOS host that is not the machine, x86_64 on an arm64
+# Mac, is a universal build: the clang it builds runs on the machine during
+# the build and on both architectures afterwards, so the build needs neither
+# an emulator nor a compiler of its own. CMAKE_OSX_ARCHITECTURES comes from
+# config.mak, as "arm64;x86_64", with a CC of config.mak that builds the same
+# architectures (scripts/darwin-host-wrappers.sh).
 FULL_LLVM_CONFIG = $(LLVM_CORE_CONFIG) \
+	$(if $(CMAKE_OSX_ARCHITECTURES),-DCMAKE_OSX_ARCHITECTURES='$(CMAKE_OSX_ARCHITECTURES)') \
 	-DLLVM_ENABLE_ZLIB=FORCE_ON \
 	-DZLIB_LIBRARY=$(CURDIR)/obj_zlib/lib/libz.a \
 	-DZLIB_INCLUDE_DIR=$(CURDIR)/obj_zlib/include \
