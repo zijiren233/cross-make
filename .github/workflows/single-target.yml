@@ -91,6 +91,7 @@ jobs:
       docker-image: ${{ steps.config.outputs.docker-image }}
       use-qemu: ${{ steps.config.outputs.use-qemu }}
       clang-host: ${{ steps.config.outputs.clang-host }}
+      osx-architectures: ${{ steps.config.outputs.osx-architectures }}
       test-runner: ${{ steps.config.outputs.test-runner }}
       sources-cache-key: ${{ inputs.sources-cache-key || steps.cache-key.outputs.key }}
       released: ${{ steps.released.outputs.released }}
