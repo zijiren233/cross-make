@@ -254,6 +254,16 @@ jobs:
           # Physical volume for orig directory (case-sensitive for FreeBSD/NetBSD)
           diskutil apfs addVolume $DISK "Case-sensitive APFS" orig
           rsync -a --exclude=sources ./ /Volumes/cross/
+          # The toolchain is installed onto this volume too: eight headers of
+          # the Linux kernel differ in case only (xt_MARK.h and xt_mark.h and
+          # the like), which a case-insensitive volume merges into one file
+          mkdir /Volumes/cross/dist
+          touch /Volumes/cross/dist/.case-sensitive /Volumes/cross/dist/.CASE-SENSITIVE
+          if [ /Volumes/cross/dist/.case-sensitive -ef /Volumes/cross/dist/.CASE-SENSITIVE ]; then
+            echo "::error::/Volumes/cross/dist is case-insensitive: the kernel headers of Linux would be merged"
+            exit 1
+          fi
+          rm /Volumes/cross/dist/.case-sensitive /Volumes/cross/dist/.CASE-SENSITIVE
 
       # a macOS host has no cross toolchain of its own: build.sh makes the
       # wrappers over the tools of Xcode for it
@@ -371,6 +381,9 @@ jobs:
       # The host side is compiled by the wrappers over the tools of Xcode that
       # build.sh makes for a macOS host; the target libraries by the cross
       # compiler of the target, which runs here. Nothing of the host runs.
+      # The toolchain is installed onto the case-sensitive volume, where
+      # headers that differ in case only stay two files; only its archive
+      # goes to the workspace.
       - name: Build Canadian Cross (macOS)
         if: startsWith(inputs.build-platform, 'darwin')
         working-directory: /Volumes/cross
@@ -384,9 +397,11 @@ jobs:
               -a \
               -S "${{ github.workspace }}/sources" \
               -R /Volumes/orig \
-              -o "${{ github.workspace }}/dist" \
+              -o /Volumes/cross/dist \
               -H "${{ inputs.host }}" \
               -T "${{ inputs.target }}"
+          mkdir -p "${{ github.workspace }}/dist"
+          cp /Volumes/cross/dist/*.tgz "${{ github.workspace }}/dist/"
 
       - name: Rename output files
         run: |
