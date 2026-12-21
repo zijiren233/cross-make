@@ -82,7 +82,7 @@ jobs:
           TAG: ${{ needs.init.outputs.tag }}
           HOST: ${{ inputs.host }}
           PLATFORM: ${{ inputs.platform }}
-          RELEASE_PLATFORM: ${{ needs.init.outputs.release_platform }}
+          RELEASE_PLATFORM: ${{ needs.init.outputs.release-platform }}
           ONLY: ${{ inputs.targets || '' }}
           FORCE_INPUT: ${{ inputs.force }}
         run: |
