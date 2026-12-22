@@ -8,11 +8,16 @@ on:
         required: false
         type: string
         default: ""
+      # Ten, where the other starters take 35: five macOS jobs run at once,
+      # and a job that waits one to three hours for a runner is cancelled, so
+      # a batch of 35 kept 6 to 10 of its jobs waiting for the next batch. A
+      # batch of ten ends in under two hours, and what got no runner is back
+      # in the next one soon. The size goes along to the Canadian stage.
       batch-size:
         description: "Number of targets a run of multi-target.yml builds at most"
         required: false
         type: string
-        default: "35"
+        default: "10"
       targets:
         description: 'Targets to build (JSON array or space-separated names, empty for all)'
         required: false
@@ -62,7 +67,7 @@ jobs:
       - name: Start the first batch
         env:
           GH_TOKEN: ${{ github.token }}
-          BATCH_SIZE: ${{ inputs.batch-size || '35' }}
+          BATCH_SIZE: ${{ inputs.batch-size || '10' }}
           TAG: ${{ inputs.tag }}
           ONLY: ${{ inputs.targets || '' }}
           EXTRA_BUILD_FLAGS: ${{ inputs.extra-build-flags }}
