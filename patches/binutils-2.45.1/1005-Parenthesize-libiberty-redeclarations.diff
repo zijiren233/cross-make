@@ -1,0 +1,47 @@
+include: Parenthesize the redeclarations of ffs, mkstemps and memrchr
+
+The <string.h> of FreeBSD 15.2 defines memchr, memcpy, memrchr and the
+other functions that keep the qualifiers of their pointer argument as
+macros over _Generic, in C23 and later, which is the default dialect of
+GCC 15 and later. libiberty.h redeclares memrchr on every system that
+is neither glibc nor Linux, and bfd compiles it after <stdio.h>, so a
+native build for a FreeBSD 15.2 host stops in bfd with "expected
+identifier or '(' before '_Generic'": the macro of the system rewrites
+the declaration.
+
+GCC carries the same header and parenthesizes these redeclarations
+(PR bootstrap/127914); GCC 15.1 to 15.3 and 16.2.0 of this tree carry
+the hunk as build-Parenthesize-libiberty-redeclarations.diff. This is
+the hunk made for the copy of binutils, which has no commit of its own
+for it. bfd does not define HAVE_MEMRCHR, and a cross build never
+compiles against the headers of the target, so only a native build for
+FreeBSD 15.2 and later needs the file; it has no target suffix because
+patches are chosen by the target and not by the host.
+
+Backported from: 871ec62eab32d9d079279b95aa308c837b3a3c95
+
+diff --git a/include/libiberty.h b/include/libiberty.h
+index b88eb64..a358303 100644
+--- a/include/libiberty.h
++++ b/include/libiberty.h
+@@ -208,17 +208,17 @@ extern int fdmatch (int fd1, int fd2);
+ /* Prototypes vary from system to system, so we only provide a
+    prototype on systems where we know that we need it.  */
+ #if defined (HAVE_DECL_FFS) && !HAVE_DECL_FFS
+-extern int ffs(int);
++extern int (ffs) (int);
+ #endif
+ 
+ #if defined (HAVE_DECL_MKSTEMPS) && !HAVE_DECL_MKSTEMPS
+-extern int mkstemps(char *, int);
++extern int (mkstemps) (char *, int);
+ #endif
+ 
+ /* Make memrchr available on systems that do not have it.  */
+ #if !defined (__GNU_LIBRARY__ ) && !defined (__linux__) && \
+     !defined (HAVE_MEMRCHR)
+-extern void *memrchr(const void *, int, size_t);
++extern void *(memrchr) (const void *, int, size_t);
+ #endif
+ 
+ /* Get the working directory.  The result is cached, so don't call
