@@ -1,0 +1,175 @@
+End the argument lists of the sparc builtins with NULL_TREE
+
+sparc.c ends its calls of build_function_type_list with the literal 0,
+and the function reads the end of the list as a tree: "The list of
+argument types must always be terminated by NULL_TREE" (tree.c). The
+int occupies four bytes. On an arm64 macOS host the compiler passes the
+variadic arguments on the stack and writes those four bytes into a slot
+of eight, so the upper half holds what an earlier call left there. cc1
+reads it as part of the next argument type: where it is not zero, cc1
+of the sparc target stops with a segmentation fault in
+iterative_hash, called from type_hash_canon_hash, at its start, where
+sparc_init_builtins defines the FPU builtins; where it is zero, cc1
+runs by chance. Hosts that pass the arguments in registers, where the
+upper half is zero, build the same compiler without the fault.
+
+The file of this release has 42 such calls: 1 for the FPU
+builtins and 41 for the VIS builtins, which cc1 defines for a CPU
+with VIS. All end with NULL_TREE now, as the calls of the other
+backends do. Upstream has no fix as of 2026-12-24: the trunk has the
+same code. Made for the tree of 9.5.0.
+---
+diff --git a/gcc/config/sparc/sparc.c b/gcc/config/sparc/sparc.c
+index 69ac39e..507d1a1 100644
+--- a/gcc/config/sparc/sparc.c
++++ b/gcc/config/sparc/sparc.c
+@@ -10996,7 +10996,7 @@ sparc_fpu_init_builtins (void)
+ {
+   tree ftype
+     = build_function_type_list (void_type_node,
+-				build_pointer_type (unsigned_type_node), 0);
++				build_pointer_type (unsigned_type_node), NULL_TREE);
+   def_builtin ("__builtin_load_fsr", CODE_FOR_ldfsr,
+ 	       SPARC_BUILTIN_LDFSR, ftype);
+   def_builtin ("__builtin_store_fsr", CODE_FOR_stfsr,
+@@ -11015,71 +11015,71 @@ sparc_vis_init_builtins (void)
+   tree v2si = build_vector_type (intSI_type_node, 2);
+   tree v1si = build_vector_type (intSI_type_node, 1);
+ 
+-  tree v4qi_ftype_v4hi = build_function_type_list (v4qi, v4hi, 0);
+-  tree v8qi_ftype_v2si_v8qi = build_function_type_list (v8qi, v2si, v8qi, 0);
+-  tree v2hi_ftype_v2si = build_function_type_list (v2hi, v2si, 0);
+-  tree v4hi_ftype_v4qi = build_function_type_list (v4hi, v4qi, 0);
+-  tree v8qi_ftype_v4qi_v4qi = build_function_type_list (v8qi, v4qi, v4qi, 0);
+-  tree v4hi_ftype_v4qi_v4hi = build_function_type_list (v4hi, v4qi, v4hi, 0);
+-  tree v4hi_ftype_v4qi_v2hi = build_function_type_list (v4hi, v4qi, v2hi, 0);
+-  tree v2si_ftype_v4qi_v2hi = build_function_type_list (v2si, v4qi, v2hi, 0);
+-  tree v4hi_ftype_v8qi_v4hi = build_function_type_list (v4hi, v8qi, v4hi, 0);
+-  tree v4hi_ftype_v4hi_v4hi = build_function_type_list (v4hi, v4hi, v4hi, 0);
+-  tree v2si_ftype_v2si_v2si = build_function_type_list (v2si, v2si, v2si, 0);
+-  tree v8qi_ftype_v8qi_v8qi = build_function_type_list (v8qi, v8qi, v8qi, 0);
+-  tree v2hi_ftype_v2hi_v2hi = build_function_type_list (v2hi, v2hi, v2hi, 0);
+-  tree v1si_ftype_v1si_v1si = build_function_type_list (v1si, v1si, v1si, 0);
++  tree v4qi_ftype_v4hi = build_function_type_list (v4qi, v4hi, NULL_TREE);
++  tree v8qi_ftype_v2si_v8qi = build_function_type_list (v8qi, v2si, v8qi, NULL_TREE);
++  tree v2hi_ftype_v2si = build_function_type_list (v2hi, v2si, NULL_TREE);
++  tree v4hi_ftype_v4qi = build_function_type_list (v4hi, v4qi, NULL_TREE);
++  tree v8qi_ftype_v4qi_v4qi = build_function_type_list (v8qi, v4qi, v4qi, NULL_TREE);
++  tree v4hi_ftype_v4qi_v4hi = build_function_type_list (v4hi, v4qi, v4hi, NULL_TREE);
++  tree v4hi_ftype_v4qi_v2hi = build_function_type_list (v4hi, v4qi, v2hi, NULL_TREE);
++  tree v2si_ftype_v4qi_v2hi = build_function_type_list (v2si, v4qi, v2hi, NULL_TREE);
++  tree v4hi_ftype_v8qi_v4hi = build_function_type_list (v4hi, v8qi, v4hi, NULL_TREE);
++  tree v4hi_ftype_v4hi_v4hi = build_function_type_list (v4hi, v4hi, v4hi, NULL_TREE);
++  tree v2si_ftype_v2si_v2si = build_function_type_list (v2si, v2si, v2si, NULL_TREE);
++  tree v8qi_ftype_v8qi_v8qi = build_function_type_list (v8qi, v8qi, v8qi, NULL_TREE);
++  tree v2hi_ftype_v2hi_v2hi = build_function_type_list (v2hi, v2hi, v2hi, NULL_TREE);
++  tree v1si_ftype_v1si_v1si = build_function_type_list (v1si, v1si, v1si, NULL_TREE);
+   tree di_ftype_v8qi_v8qi_di = build_function_type_list (intDI_type_node,
+ 							 v8qi, v8qi,
+-							 intDI_type_node, 0);
++							 intDI_type_node, NULL_TREE);
+   tree di_ftype_v8qi_v8qi = build_function_type_list (intDI_type_node,
+-						      v8qi, v8qi, 0);
++						      v8qi, v8qi, NULL_TREE);
+   tree si_ftype_v8qi_v8qi = build_function_type_list (intSI_type_node,
+-						      v8qi, v8qi, 0);
++						      v8qi, v8qi, NULL_TREE);
+   tree v8qi_ftype_df_si = build_function_type_list (v8qi, double_type_node,
+-						    intSI_type_node, 0);
++						    intSI_type_node, NULL_TREE);
+   tree v4hi_ftype_df_si = build_function_type_list (v4hi, double_type_node,
+-						    intSI_type_node, 0);
++						    intSI_type_node, NULL_TREE);
+   tree v2si_ftype_df_si = build_function_type_list (v2si, double_type_node,
+-						    intDI_type_node, 0);
++						    intDI_type_node, NULL_TREE);
+   tree di_ftype_di_di = build_function_type_list (intDI_type_node,
+ 						  intDI_type_node,
+-						  intDI_type_node, 0);
++						  intDI_type_node, NULL_TREE);
+   tree si_ftype_si_si = build_function_type_list (intSI_type_node,
+ 						  intSI_type_node,
+-						  intSI_type_node, 0);
++						  intSI_type_node, NULL_TREE);
+   tree ptr_ftype_ptr_si = build_function_type_list (ptr_type_node,
+ 		        			    ptr_type_node,
+-					            intSI_type_node, 0);
++					            intSI_type_node, NULL_TREE);
+   tree ptr_ftype_ptr_di = build_function_type_list (ptr_type_node,
+ 		        			    ptr_type_node,
+-					            intDI_type_node, 0);
++					            intDI_type_node, NULL_TREE);
+   tree si_ftype_ptr_ptr = build_function_type_list (intSI_type_node,
+ 		        			    ptr_type_node,
+-					            ptr_type_node, 0);
++					            ptr_type_node, NULL_TREE);
+   tree di_ftype_ptr_ptr = build_function_type_list (intDI_type_node,
+ 		        			    ptr_type_node,
+-					            ptr_type_node, 0);
++					            ptr_type_node, NULL_TREE);
+   tree si_ftype_v4hi_v4hi = build_function_type_list (intSI_type_node,
+-						      v4hi, v4hi, 0);
++						      v4hi, v4hi, NULL_TREE);
+   tree si_ftype_v2si_v2si = build_function_type_list (intSI_type_node,
+-						      v2si, v2si, 0);
++						      v2si, v2si, NULL_TREE);
+   tree di_ftype_v4hi_v4hi = build_function_type_list (intDI_type_node,
+-						      v4hi, v4hi, 0);
++						      v4hi, v4hi, NULL_TREE);
+   tree di_ftype_v2si_v2si = build_function_type_list (intDI_type_node,
+-						      v2si, v2si, 0);
++						      v2si, v2si, NULL_TREE);
+   tree void_ftype_di = build_function_type_list (void_type_node,
+-						 intDI_type_node, 0);
++						 intDI_type_node, NULL_TREE);
+   tree di_ftype_void = build_function_type_list (intDI_type_node,
+-						 void_type_node, 0);
++						 void_type_node, NULL_TREE);
+   tree void_ftype_si = build_function_type_list (void_type_node,
+-						 intSI_type_node, 0);
++						 intSI_type_node, NULL_TREE);
+   tree sf_ftype_sf_sf = build_function_type_list (float_type_node,
+ 						  float_type_node,
+-						  float_type_node, 0);
++						  float_type_node, NULL_TREE);
+   tree df_ftype_df_df = build_function_type_list (double_type_node,
+ 						  double_type_node,
+-						  double_type_node, 0);
++						  double_type_node, NULL_TREE);
+ 
+   /* Packing and expanding vectors.  */
+   def_builtin ("__builtin_vis_fpack16", CODE_FOR_fpack16_vis,
+@@ -11510,13 +11510,13 @@ sparc_vis_init_builtins (void)
+ 	{
+ 	  tree di_ftype_v8qi_v8qi_si = build_function_type_list (intDI_type_node,
+ 								 v8qi, v8qi,
+-								 intSI_type_node, 0);
++								 intSI_type_node, NULL_TREE);
+ 	  tree di_ftype_v4hi_v4hi_si = build_function_type_list (intDI_type_node,
+ 								 v4hi, v4hi,
+-								 intSI_type_node, 0);
++								 intSI_type_node, NULL_TREE);
+ 	  tree di_ftype_v2si_v2si_si = build_function_type_list (intDI_type_node,
+ 								 v2si, v2si,
+-								 intSI_type_node, 0);
++								 intSI_type_node, NULL_TREE);
+ 	  
+ 	  def_builtin_const ("__builtin_vis_fpcmple8shl", CODE_FOR_fpcmple8dishl,
+ 			     SPARC_BUILTIN_FPCMPLE8SHL, di_ftype_v8qi_v8qi_si);
+@@ -11580,13 +11580,13 @@ sparc_vis_init_builtins (void)
+ 	{
+ 	  tree si_ftype_v8qi_v8qi_si = build_function_type_list (intSI_type_node,
+ 								 v8qi, v8qi,
+-								 intSI_type_node, 0);
++								 intSI_type_node, NULL_TREE);
+ 	  tree si_ftype_v4hi_v4hi_si = build_function_type_list (intSI_type_node,
+ 								 v4hi, v4hi,
+-								 intSI_type_node, 0);
++								 intSI_type_node, NULL_TREE);
+ 	  tree si_ftype_v2si_v2si_si = build_function_type_list (intSI_type_node,
+ 								 v2si, v2si,
+-								 intSI_type_node, 0);
++								 intSI_type_node, NULL_TREE);
+ 	  
+ 	  def_builtin_const ("__builtin_vis_fpcmple8shl", CODE_FOR_fpcmple8sishl,
+ 			     SPARC_BUILTIN_FPCMPLE8SHL, si_ftype_v8qi_v8qi_si);
