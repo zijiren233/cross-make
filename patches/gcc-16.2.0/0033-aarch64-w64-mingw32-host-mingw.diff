@@ -1,0 +1,293 @@
+From 36fabc14e4a1f08f2ca5ef712306fec3042272f3 Mon Sep 17 00:00:00 2001
+From: Evgeny Karpov <evgeny.karpov@arm.com>
+Date: Thu, 26 Nov 2026 22:53:08 +0000
+Subject: [PATCH] Support build and host configuration for aarch64-w64-mingw32
+
+Support build and host configuration for aarch64-w64-mingw32
+
+The patch reuses some files from ix86 and introduces the required changes to
+support build and host configuration for aarch64-w64-mingw32.
+This change allows building the native toolchain.
+
+Co-authored-by: Radek Barton <radek.barton@microsoft.com>
+
+fixincludes/ChangeLog:
+
+	* configure: Regenerate.
+	* configure.ac: Add aarch64-w64-mingw32 host.
+
+gcc/ChangeLog:
+
+	* config.build: Add aarch64-w64-mingw32 and reuse ix86 files.
+	* config.gcc: Likewise.
+	* config.host: Likewise.
+	* config/i386/x-mingw32: Move to...
+	* config/mingw/x-mingw32: ...here.
+	* config/i386/xm-mingw32.h: Move to...
+	* config/mingw/xm-mingw32.h: ...here.
+
+Made for the tree of 16.2.0, so that the hunks need no offset and no
+fuzz there. The commit is on the trunk, not on the 16 branch. The two
+renames are written as a deletion and an addition: the Makefile applies
+the files with patch(1), and Apple's patch(1) applies a rename to the
+old path. The file carries the suffix of the mingw targets: every
+change is for a mingw host, or for the i386 and x86_64 mingw targets.
+
+(cherry picked from commit 36fabc14e4a1f08f2ca5ef712306fec3042272f3)
+---
+diff --git a/fixincludes/configure b/fixincludes/configure
+index 662c94d..fd765c2 100755
+--- a/fixincludes/configure
++++ b/fixincludes/configure
+@@ -4818,8 +4818,7 @@ fi
+ else
+   case $host in
+ 	i?86-*-msdosdjgpp* | \
+-	i?86-*-mingw32* | \
+-	x86_64-*-mingw32* | \
++	*-*-mingw32* | \
+ 	*-*-beos* | \
+         *-*-*vms*)
+ 		TARGET=twoprocess
+diff --git a/fixincludes/configure.ac b/fixincludes/configure.ac
+index 4e78511..4aad757 100644
+--- a/fixincludes/configure.ac
++++ b/fixincludes/configure.ac
+@@ -50,8 +50,7 @@ else
+ fi],
+ [case $host in
+ 	i?86-*-msdosdjgpp* | \
+-	i?86-*-mingw32* | \
+-	x86_64-*-mingw32* | \
++	*-*-mingw32* | \
+ 	*-*-beos* | \
+         *-*-*vms*)
+ 		TARGET=twoprocess
+diff --git a/gcc/config/i386/x-mingw32 b/gcc/config/i386/x-mingw32
+deleted file mode 100644
+index 3ac2ba5..0000000
+--- a/gcc/config/i386/x-mingw32
++++ /dev/null
+@@ -1,36 +0,0 @@
+-# Copyright (C) 2003-2026 Free Software Foundation, Inc.
+-#
+-# This file is part of GCC.
+-#
+-# GCC is free software; you can redistribute it and/or modify
+-# it under the terms of the GNU General Public License as published by
+-# the Free Software Foundation; either version 3, or (at your option)
+-# any later version.
+-#
+-# GCC is distributed in the hope that it will be useful,
+-# but WITHOUT ANY WARRANTY; without even the implied warranty of
+-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+-# GNU General Public License for more details.
+-#
+-# You should have received a copy of the GNU General Public License
+-# along with GCC; see the file COPYING3.  If not see
+-# <http://www.gnu.org/licenses/>.
+-#
+-#
+-# Make local_includedir relative to EXEC_PREFIX 
+-#
+-local_includedir=$(libsubdir)/$(unlibsubdir)/..`echo $(exec_prefix) | sed -e 's|^$(prefix)||' -e 's|/[^/]*|/..|g'`/include
+-
+-# Add Windows socket library.
+-LIBS += -lws2_32
+-
+-# On MinGW, we use "%IA64d" to print 64-bit integers, and the format-checking
+-# code does not handle that, so we have to disable checking here.
+-WERROR_FLAGS += -Wno-format
+-
+-host-mingw32.o : $(srcdir)/config/i386/host-mingw32.cc $(CONFIG_H) $(SYSTEM_H) \
+-  coretypes.h hosthooks.h hosthooks-def.h toplev.h $(DIAGNOSTIC_H) $(HOOKS_H)
+-	$(COMPILER) -c $(ALL_COMPILERFLAGS) $(ALL_CPPFLAGS) $(INCLUDES) $<
+-
+-driver-mingw32.o : $(srcdir)/config/i386/driver-mingw32.cc $(CONFIG_H)
+-	$(COMPILER) -c $(ALL_COMPILERFLAGS) $(ALL_CPPFLAGS) $(INCLUDES) $<
+diff --git a/gcc/config/i386/xm-mingw32.h b/gcc/config/i386/xm-mingw32.h
+deleted file mode 100644
+index dc96e69..0000000
+--- a/gcc/config/i386/xm-mingw32.h
++++ /dev/null
+@@ -1,39 +0,0 @@
+-/* Configuration for GCC for hosting on Windows32.
+-   using GNU tools and the Windows32 API Library.
+-   Copyright (C) 1997-2026 Free Software Foundation, Inc.
+-
+-This file is part of GCC.
+-
+-GCC is free software; you can redistribute it and/or modify it under
+-the terms of the GNU General Public License as published by the Free
+-Software Foundation; either version 3, or (at your option) any later
+-version.
+-
+-GCC is distributed in the hope that it will be useful, but WITHOUT ANY
+-WARRANTY; without even the implied warranty of MERCHANTABILITY or
+-FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+-for more details.
+-
+-You should have received a copy of the GNU General Public License
+-along with GCC; see the file COPYING3.  If not see
+-<http://www.gnu.org/licenses/>.  */
+-
+-#define HOST_EXECUTABLE_SUFFIX ".exe"
+-
+-#undef PATH_SEPARATOR
+-#define PATH_SEPARATOR ';'
+-
+-/* This is the name of the null device on windows.  */
+-#define HOST_BIT_BUCKET "nul"
+-
+-/*  The st_ino field of struct stat is always 0.  */
+-#define HOST_LACKS_INODE_NUMBERS
+-
+-#ifdef __MINGW32__
+-#undef __USE_MINGW_ANSI_STDIO
+-#define __USE_MINGW_ANSI_STDIO 1
+-#else
+-/* MSVCRT does not support the "ll" format specifier for printing
+-   "long long" values.  Instead, we use "I64".  */
+-#define HOST_LONG_LONG_FORMAT "I64"
+-#endif
+diff --git a/gcc/config/mingw/x-mingw32 b/gcc/config/mingw/x-mingw32
+new file mode 100644
+index 0000000..3ac2ba5
+--- /dev/null
++++ b/gcc/config/mingw/x-mingw32
+@@ -0,0 +1,36 @@
++# Copyright (C) 2003-2026 Free Software Foundation, Inc.
++#
++# This file is part of GCC.
++#
++# GCC is free software; you can redistribute it and/or modify
++# it under the terms of the GNU General Public License as published by
++# the Free Software Foundation; either version 3, or (at your option)
++# any later version.
++#
++# GCC is distributed in the hope that it will be useful,
++# but WITHOUT ANY WARRANTY; without even the implied warranty of
++# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++# GNU General Public License for more details.
++#
++# You should have received a copy of the GNU General Public License
++# along with GCC; see the file COPYING3.  If not see
++# <http://www.gnu.org/licenses/>.
++#
++#
++# Make local_includedir relative to EXEC_PREFIX 
++#
++local_includedir=$(libsubdir)/$(unlibsubdir)/..`echo $(exec_prefix) | sed -e 's|^$(prefix)||' -e 's|/[^/]*|/..|g'`/include
++
++# Add Windows socket library.
++LIBS += -lws2_32
++
++# On MinGW, we use "%IA64d" to print 64-bit integers, and the format-checking
++# code does not handle that, so we have to disable checking here.
++WERROR_FLAGS += -Wno-format
++
++host-mingw32.o : $(srcdir)/config/i386/host-mingw32.cc $(CONFIG_H) $(SYSTEM_H) \
++  coretypes.h hosthooks.h hosthooks-def.h toplev.h $(DIAGNOSTIC_H) $(HOOKS_H)
++	$(COMPILER) -c $(ALL_COMPILERFLAGS) $(ALL_CPPFLAGS) $(INCLUDES) $<
++
++driver-mingw32.o : $(srcdir)/config/i386/driver-mingw32.cc $(CONFIG_H)
++	$(COMPILER) -c $(ALL_COMPILERFLAGS) $(ALL_CPPFLAGS) $(INCLUDES) $<
+diff --git a/gcc/config/mingw/xm-mingw32.h b/gcc/config/mingw/xm-mingw32.h
+new file mode 100644
+index 0000000..dc96e69
+--- /dev/null
++++ b/gcc/config/mingw/xm-mingw32.h
+@@ -0,0 +1,39 @@
++/* Configuration for GCC for hosting on Windows32.
++   using GNU tools and the Windows32 API Library.
++   Copyright (C) 1997-2026 Free Software Foundation, Inc.
++
++This file is part of GCC.
++
++GCC is free software; you can redistribute it and/or modify it under
++the terms of the GNU General Public License as published by the Free
++Software Foundation; either version 3, or (at your option) any later
++version.
++
++GCC is distributed in the hope that it will be useful, but WITHOUT ANY
++WARRANTY; without even the implied warranty of MERCHANTABILITY or
++FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++for more details.
++
++You should have received a copy of the GNU General Public License
++along with GCC; see the file COPYING3.  If not see
++<http://www.gnu.org/licenses/>.  */
++
++#define HOST_EXECUTABLE_SUFFIX ".exe"
++
++#undef PATH_SEPARATOR
++#define PATH_SEPARATOR ';'
++
++/* This is the name of the null device on windows.  */
++#define HOST_BIT_BUCKET "nul"
++
++/*  The st_ino field of struct stat is always 0.  */
++#define HOST_LACKS_INODE_NUMBERS
++
++#ifdef __MINGW32__
++#undef __USE_MINGW_ANSI_STDIO
++#define __USE_MINGW_ANSI_STDIO 1
++#else
++/* MSVCRT does not support the "ll" format specifier for printing
++   "long long" values.  Instead, we use "I64".  */
++#define HOST_LONG_LONG_FORMAT "I64"
++#endif
+diff --git a/gcc/config.build b/gcc/config.build
+index 0eed252..f8b8417 100644
+--- a/gcc/config.build
++++ b/gcc/config.build
+@@ -57,8 +57,8 @@ case $build in
+     build_xm_file=i386/xm-cygwin.h
+     build_exeext=.exe
+     ;;
+-  i[34567]86-*-mingw32* | x86_64-*-mingw*)
+-    build_xm_file=i386/xm-mingw32.h
++  *-*-mingw*)
++    build_xm_file=mingw/xm-mingw32.h
+     build_exeext=.exe
+     t=`(CMD //c echo /c) 2>/dev/null`
+     case $t in ?:*)
+diff --git a/gcc/config.gcc b/gcc/config.gcc
+index 148078a..0db30e8 100644
+--- a/gcc/config.gcc
++++ b/gcc/config.gcc
+@@ -2277,7 +2277,7 @@ x86_64-*-cygwin*)
+ 	;;
+ i[34567]86-*-mingw* | x86_64-*-mingw*)
+ 	tm_file="${tm_file} i386/unix.h i386/bsd.h i386/gas.h i386/cygming.h"
+-	xm_file=i386/xm-mingw32.h
++	xm_file=mingw/xm-mingw32.h
+ 	c_target_objs="${c_target_objs} winnt-c.o"
+ 	cxx_target_objs="${cxx_target_objs} winnt-c.o"
+ 	d_target_objs="${d_target_objs} winnt-d.o"
+diff --git a/gcc/config.host b/gcc/config.host
+index 8b809a8..da8e9bc 100644
+--- a/gcc/config.host
++++ b/gcc/config.host
+@@ -100,7 +100,7 @@ esac
+ 
+ case ${host} in
+   aarch64*-*-freebsd* | aarch64*-*-linux* | aarch64*-*-fuchsia* |\
+-  aarch64*-*-darwin*)
++  aarch64*-*-darwin* | aarch64*-*-mingw32*)
+     case ${target} in
+       aarch64*-*-*)
+ 	host_extra_gcc_objs="driver-aarch64.o"
+@@ -230,9 +230,9 @@ case ${host} in
+     host_exeext=.exe
+     host_lto_plugin_soname=cyglto_plugin.dll
+     ;;
+-  i[34567]86-*-mingw32* | x86_64-*-mingw*)
+-    host_xm_file=i386/xm-mingw32.h
+-    host_xmake_file="${host_xmake_file} ${host_xmake_mingw} i386/x-mingw32"
++  *-*-mingw*)
++    host_xm_file=mingw/xm-mingw32.h
++    host_xmake_file="${host_xmake_file} ${host_xmake_mingw} mingw/x-mingw32"
+     host_extra_gcc_objs="${host_extra_gcc_objs} ${host_extra_gcc_objs_mingw} driver-mingw32.o"
+     host_extra_objs="${host_extra_objs} ${host_extra_objs_mingw}"
+     host_exeext=.exe

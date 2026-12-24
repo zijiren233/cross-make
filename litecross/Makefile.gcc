@@ -714,6 +714,12 @@ obj_musl/%: export CC:=$(CCACHE) $(HOST)-gcc$(EXE_EXT)
 obj_musl/%: export CXX:=$(CCACHE) $(HOST)-g++$(EXE_EXT)
 obj_mingw%: export CC:=$(CCACHE) $(HOST)-gcc$(EXE_EXT)
 obj_mingw%: export CXX:=$(CCACHE) $(HOST)-g++$(EXE_EXT)
+# A native build links winpthreads before libgcc exists, as a cross build
+# does, so the CRT and winpthreads get the same flags here.
+FULL_MINGW_CRT_CONFIG += CFLAGS="$(CFLAGS) $(MINGW_NO_OUTLINE_ATOMICS)" \
+	CXXFLAGS="$(CXXFLAGS) $(MINGW_NO_OUTLINE_ATOMICS)"
+FULL_MINGW_PTHREADS_CONFIG += CFLAGS="$(CFLAGS) $(MINGW_NO_OUTLINE_ATOMICS)" \
+	CXXFLAGS="$(CXXFLAGS) $(MINGW_NO_OUTLINE_ATOMICS)"
 
 else
 # build canadian cross: runs on HOST, targets TARGET
