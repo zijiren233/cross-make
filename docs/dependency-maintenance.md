@@ -704,6 +704,8 @@ The release branches from 2.34 on take their fixes in batches. Between 2026-12-1
 
 CVEs that stay open on 2.17 and 2.27 to 2.33 on purpose, with the score of NVD: CVE-2026-145112 (double free in `re_copy_regs` after an allocation failure, 3.7), CVE-2026-100290 (double free in `regcomp` and `regexec` after an allocation failure, 3.7), CVE-2026-115819 (one byte past the end of a buffer in the wide `scanf` with `%s`, 4.8), and CVE-2026-121757, CVE-2026-121758 and CVE-2026-124024 (reads past the input of iconv converters, 5.9 each). The branches from 2.34 on have them through their trackers. CVE-2026-148716 (3.1) needs `RES_NOAAAA`, which exists from 2.36 on. CVE-2026-146837 has no fix.
 
+glibc 2.17 carries `z-make-syscalls-posix-shell.patch`, the code parts of three upstream commits (0a834ddecbb0, d9efd775ba51 and 95b07fbcc702) that make `sysdeps/unix/make-syscalls.sh` and the rule for `stub-syscalls.c` in `sysdeps/unix/Makefile` portable to POSIX shells. In 2.17 only the syscall table of the x32 ABI takes the path they change, with the two vDSO calls `gettimeofday` and `time`. The script wrote the rule with `echo` and a backslash-n in the text, which the `echo` of the `/bin/sh` of macOS turns into a newline, so the headers of `x86_64-linux-gnux32-2.17` did not install on a macOS host (section 8); and it used the `${parameter/pattern/string}` expansion of bash, which dash rejects. The versions from 2.27 on have the changes. 2.17 has no release branch: drop the file when the aggregate carries the commits, which section 3.9 reports.
+
 ### 6.5 binutils
 
 Move to a new release when there is one, and complete a series when its last release is missing: 2.46.1 is the last release of the 2.46 series and carries the directory of 2.46.0 unchanged. The old versions keep the fixes that Debian and crosstool-NG still carry for them. `1004-ld-pdb-read-inline-lines-signature-mingw.diff` of 2.44 to 2.47 repaired a link that aborted with `-gcodeview`. `patches/binutils-2.47/git-updates.patch` carries the fixes of the release branch; the tools report `2.47.0.<date>`.
@@ -895,6 +897,8 @@ Each entry is a symptom, its cause, and what to do.
 **A renamed file was patched under its old name.** Apple's `patch` is not rename-aware. Use GNU patch.
 
 **`cannot find -latomic_asneeded` while linking glibc, with GCC 16.** The libc is linked before libatomic exists. The flag belongs in the compiler command of the libc configure. Do not export it in `CFLAGS`: the host build of zstd then fails with `unrecognized command-line option`.
+
+**The headers of `x86_64-linux-gnux32-2.17` do not install on a macOS host: `obj_glibc/sysd-syscalls:46: *** missing separator`.** With dash as `/bin/sh`, as on Debian and Ubuntu, the same step stops with `Bad substitution` in `make-syscalls.sh`. glibc 2.17 writes the rule of a vDSO call with `echo` and a backslash-n in the text, and the `/bin/sh` of macOS is bash 3.2, whose `echo` turns the two characters into a newline. The tree carries the fix as `z-make-syscalls-posix-shell.patch` since 2026-12-24 (section 6.4); a tree without it builds the target on a host whose `/bin/sh` is bash.
 
 **`__thread` does not compile on a mingw target.** `--enable-tls` was passed to a GCC that has no native TLS for the target.
 

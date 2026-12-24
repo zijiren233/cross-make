@@ -1,0 +1,90 @@
+sysdeps/unix: make the generation of the syscall rules portable to POSIX shells
+
+make-syscalls.sh writes the rule of a vDSO call with echo, and the text
+holds a backslash-n that the echo of a POSIX shell turns into a
+newline. macOS has bash 3.2 as /bin/sh, and its echo does that, so the
+sysd-syscalls of x86_64-linux-gnux32 came out broken ("missing
+separator") and the headers of glibc 2.17 did not install. With dash as
+/bin/sh, as on Debian and Ubuntu, the script stops before that with
+"Bad substitution": it uses the expansion ${parameter/pattern/string}
+of bash, as two lines of the rule for stub-syscalls.c do.
+
+These are the code parts of the three commits with which upstream made
+the two files portable, made for the tree of 2.17, which carries the
+same lines. In 2.17 only the syscall table of the x32 ABI has calls
+that take this path, the two vDSO calls gettimeofday and time. The
+later versions of the tree have the changes: 2.27 is the next one.
+
+Backported from: 0a834ddecbb08b79cbcf7d9460ab3d3d539c9962, d9efd775ba51916b58b899d8b1c8501105a830de, 95b07fbcc702a83b421cb5d0488ba2817d3123c1
+
+diff --git a/sysdeps/unix/Makefile b/sysdeps/unix/Makefile
+index b369128..713e722 100644
+--- a/sysdeps/unix/Makefile
++++ b/sysdeps/unix/Makefile
+@@ -51,12 +51,14 @@ $(objpfx)stub-syscalls.c: $(common-objpfx)sysd-syscalls \
+ 	 for call in $(unix-stub-syscalls); do \
+ 	   case $$call in \
+ 	   *@@*) \
+-	     ver=$${call##*@}; call=$${call%%@*}; ver=$${ver//./_}; \
++	     ver=$${call##*@}; call=$${call%%@*}; \
++	     ver=`echo "$ver" | sed 's/\./_/g'`; \
+ 	     echo "strong_alias (_no_syscall, __$${call}_$${ver})"; \
+ 	     echo "versioned_symbol (libc, __$${call}_$${ver}, $$call, $$ver);"\
+ 	     ;; \
+ 	   *@*) \
+-	     ver=$${call##*@}; call=$${call%%@*}; ver=$${ver//./_}; \
++	     ver=$${call##*@}; call=$${call%%@*}; \
++	     ver=`echo "$ver" | sed 's/\./_/g'`; \
+ 	     echo "strong_alias (_no_syscall, __$${call}_$${ver})"; \
+ 	     echo "compat_symbol (libc, __$${call}_$${ver}, $$call, $$ver);" \
+ 	     ;; \
+diff --git a/sysdeps/unix/make-syscalls.sh b/sysdeps/unix/make-syscalls.sh
+index 4ec17c9..28960f6 100644
+--- a/sysdeps/unix/make-syscalls.sh
++++ b/sysdeps/unix/make-syscalls.sh
+@@ -275,29 +275,34 @@ while read file srcfile caller syscall args strong weak; do
+     # name in the vDSO and KERNEL_X.Y is its symbol version.
+     vdso_symbol="${vdso_syscall%@*}"
+     vdso_symver="${vdso_syscall#*@}"
+-    vdso_symver="${vdso_symver//./_}"
+-    echo "\
++    vdso_symver=`echo "$vdso_symver" | sed 's/\./_/g'`
++    cat <<EOF
++
+ \$(foreach p,\$(sysd-rules-targets),\$(objpfx)\$(patsubst %,\$p,$file).os): \\
+-		\$(..)sysdeps/unix/make-syscalls.sh\
++		\$(..)sysdeps/unix/make-syscalls.sh
+ 	\$(make-target-directory)
+ 	(echo '#include <dl-vdso.h>'; \\
+-	 echo 'extern void *${strong}_ifunc (void) __asm (\"${strong}\");'; \\
++	 echo 'extern void *${strong}_ifunc (void) __asm ("${strong}");'; \\
+ 	 echo 'void *'; \\
+ 	 echo '${strong}_ifunc (void)'; \\
+ 	 echo '{'; \\
+ 	 echo '  PREPARE_VERSION_KNOWN (symver, ${vdso_symver});'; \\
+-	 echo '  return _dl_vdso_vsym (\"${vdso_symbol}\", &symver);'; \\
++	 echo '  return _dl_vdso_vsym ("${vdso_symbol}", &symver);'; \\
+ 	 echo '}'; \\
+-	 echo 'asm (\".type ${strong}, %gnu_indirect_function\");'; \\"
++	 echo 'asm (".type ${strong}, %gnu_indirect_function");'; \\
++EOF
+     # This is doing "libc_hidden_def (${strong})", but the compiler
+     # doesn't know that we've defined ${strong} in the same file, so
+     # we can't do it the normal way.
+-    echo "\
+-	 echo 'asm (\".globl __GI_${strong}\\n\"'; \\
+-	 echo '     \"__GI_${strong} = ${strong}\");'; \\"
++    cat <<EOF
++	 echo 'asm (".globl __GI_${strong}");'; \\
++	 echo 'asm ("__GI_${strong} = ${strong}");'; \\
++EOF
+     emit_weak_aliases
+-    echo '	) | $(compile-stdin.c) '"\
+-\$(foreach p,\$(patsubst %$file,%,\$(basename \$(@F))),\$(\$(p)CPPFLAGS))"
++    cat <<EOF
++	) | \$(compile-stdin.c) \
++\$(foreach p,\$(patsubst %$file,%,\$(basename \$(@F))),\$(\$(p)CPPFLAGS))
++EOF
+   fi
+ 
+   if test $shared_only = t; then
