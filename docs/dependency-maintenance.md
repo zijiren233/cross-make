@@ -371,6 +371,7 @@ sys.exit(1 if bad else 0)
 | glibc version, glibc patches | one `-<version>` ID for the version; `x86_64-linux-gnu-2.17` when the aggregate changed |
 | NetBSD | all six NetBSD targets: the sysroot handling differs per architecture |
 | FreeBSD, mingw-w64 | one target of the family |
+| `freebsd-netbsd-pie-startfiles.diff`, or a GCC version whose `config/freebsd-spec.h` or `config/netbsd-elf.h` differs from the one of the version before | one FreeBSD and one NetBSD target with that version: a link without options has to take `Scrt1.o` or `crt0.o`, `crtbeginS.o` and `crtend.o` (section 6.3) |
 | musl | one musl target |
 | LLVM, zlib, zstd, libxml2 | the clang toolchain (`-T clang`) |
 | `scripts/darwin-host-wrappers.sh`, `CMAKE_OSX_ARCHITECTURES` in the clang build | the clang toolchain of `darwin-x86_64` (section 7.6) |
