@@ -738,6 +738,8 @@ Position independent executables are the default, as for every ELF target; the c
 
 Position independent executables are the default, as for every ELF target; `Scrt1.o` of the base set is the start file (section 6.3).
 
+The `libc++.so` of the base set is a linker script that names `/lib/libc++.so.1` and `/usr/lib/libcxxrt.so`; the sysroot keeps both in `lib/`, so `FREEBSD_FIX_SYMLINKS` writes the script over with the names of its directory. The cc crate links C++ code of the FreeBSD targets against libc++ whatever the compiler is.
+
 ### 6.10 Linux
 
 `LINUX_VER` names a kernel release whose headers are installed. The patch directory is `patches/linux-<version>/`.
