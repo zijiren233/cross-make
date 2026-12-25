@@ -18,6 +18,9 @@ COMMON_FLAGS = -O2 -g0 -Wno-error -w -Werror=format-security
 COMMON_LDFLAGS = -s
 # GNU ld only option (not supported by Apple ld on macOS)
 LDFLAGS_BUILDID = -Wl,--build-id=none
+# Every ELF target, FreeBSD and NetBSD included: the specs of GCC for these
+# two need the patch freebsd-netbsd-pie-startfiles.diff, which every GCC
+# version carries and a new one has to bring along
 PIE_CONFIG = --enable-default-pie
 SSP_CONFIG = --enable-default-ssp
 LINKER_HASH_STYLE = gnu
@@ -387,8 +390,6 @@ LINKER_HASH_STYLE = sysv
 
 GCC_CONFIG_FOR_TARGET += --enable-initfini-array
 
-PIE_CONFIG = --disable-default-pie
-
 ifneq ($(filter powerpc-%,$(TARGET)),)
 SSP_CONFIG = --disable-default-ssp
 endif
@@ -407,8 +408,6 @@ MAKE += MAKEINFO=false
 LINKER_HASH_STYLE = sysv
 
 GCC_CONFIG_FOR_TARGET += --enable-initfini-array
-
-PIE_CONFIG = --disable-default-pie
 
 # i386/i586/i686 uses __stack_chk_fail_local which causes issues with -static-libgcc
 ifneq ($(filter i486% i586% i686%,$(TARGET)),)
