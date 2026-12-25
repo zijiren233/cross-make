@@ -796,13 +796,15 @@ function GccSmoke() {
 # the host alone: a Canadian build compiles the host side with the wrappers
 # over the tools of Xcode (scripts/darwin-host-wrappers.sh), and a tool they
 # do not cover turns out a file of the machine. The compiler cannot run here,
-# so this is all a build for a macOS host checks.
+# so this is all a build for a macOS host checks. A host that is not macOS
+# has no Mach-O file, whatever its architecture: the Linux and mingw hosts
+# of x86_64 and aarch64 are left alone.
 # Usage: MachOArchSmoke <dist_dir> <host>
 function MachOArchSmoke() {
   local arch
   case "$2" in
-    x86_64-*) arch=x86_64 ;;
-    aarch64-* | arm64-*) arch=arm64 ;;
+    x86_64-*darwin*) arch=x86_64 ;;
+    aarch64-*darwin* | arm64-*darwin*) arch=arm64 ;;
     *) return 0 ;;
   esac
   local macho bad
