@@ -1,0 +1,70 @@
+diff --git a/gcc/config/freebsd-spec.h b/gcc/config/freebsd-spec.h
+--- a/gcc/config/freebsd-spec.h
++++ b/gcc/config/freebsd-spec.h
+@@ -60,15 +60,20 @@
+ /* Provide a STARTFILE_SPEC appropriate for FreeBSD.  Here we add
+    the magical crtbegin.o file (see crtstuff.c) which provides part 
+ 	of the support for getting C++ file-scope static object constructed 
+-	before entering `main'.  */
++	before entering `main'.  PIE_SPEC matches a link without -no-pie,
++	where PIE is the default, and NO_PIE_SPEC one with it, as in
++	gnu-user.h of this tree.  */
+    
+ #define FBSD_STARTFILE_SPEC \
+   "%{!shared: \
+      %{pg:gcrt1.o%s} %{!pg:%{p:gcrt1.o%s} \
+ 		       %{!p:%{profile:gcrt1.o%s} \
+ 			 %{!profile: \
+-                            %{pie: Scrt1.o%s;:crt1.o%s}}}}} \
+-   crti.o%s %{static:crtbeginT.o%s;shared|pie:crtbeginS.o%s;:crtbegin.o%s}"
++                            %{" PIE_SPEC ":Scrt1.o%s} \
++                            %{" NO_PIE_SPEC ":crt1.o%s}}}}} \
++   crti.o%s %{shared:crtbeginS.o%s;: \
++              %{" PIE_SPEC ":crtbeginS.o%s} \
++              %{" NO_PIE_SPEC ":%{static:crtbeginT.o%s;:crtbegin.o%s}}}"
+ 
+ /* Provide a ENDFILE_SPEC appropriate for FreeBSD.  Here we tack on
+    the magical crtend.o file (see crtstuff.c) which provides part of 
+@@ -77,7 +82,7 @@
+ 	`crtn.o'.  */
+ 
+ #define FBSD_ENDFILE_SPEC \
+-  "%{shared|pie:crtendS.o%s;:crtend.o%s} crtn.o%s"
++  "%{shared:crtendS.o%s;: %{" PIE_SPEC ":crtendS.o%s} %{" NO_PIE_SPEC ":crtend.o%s}} crtn.o%s"
+ 
+ /* Provide a LIB_SPEC appropriate for FreeBSD as configured and as
+    required by the user-land thread model.  Before __FreeBSD_version
+diff --git a/gcc/config/netbsd-elf.h b/gcc/config/netbsd-elf.h
+--- a/gcc/config/netbsd-elf.h
++++ b/gcc/config/netbsd-elf.h
+@@ -30,7 +30,9 @@
+    provide support for the special GCC option -static.  On ELF
+    targets, we also add the crtbegin.o file, which provides part
+    of the support for getting C++ file-scope static objects
+-   constructed before entering "main".  */
++   constructed before entering "main".  PIE_SPEC matches a link
++   without -no-pie, where PIE is the default, and NO_PIE_SPEC one with
++   it, as in gnu-user.h of this tree.  */
+ 
+ #define NETBSD_STARTFILE_SPEC	\
+   "%{!shared:			\
+@@ -41,7 +43,8 @@
+    %:if-exists(crti%O%s)	\
+    %{static:%:if-exists-else(crtbeginT%O%s crtbegin%O%s)} \
+    %{!static: \
+-     %{!shared:crtbegin%O%s} %{shared:crtbeginS%O%s}}"
++     %{shared:crtbeginS%O%s; \
++      : %{" PIE_SPEC ":crtbeginS%O%s} %{" NO_PIE_SPEC ":crtbegin%O%s}}}"
+ 
+ #undef STARTFILE_SPEC
+ #define STARTFILE_SPEC NETBSD_STARTFILE_SPEC
+@@ -52,7 +55,8 @@
+    C++ file-scope static objects deconstructed after exiting "main".  */
+ 
+ #define NETBSD_ENDFILE_SPEC	\
+-  "%{!shared:crtend%O%s} %{shared:crtendS%O%s} \
++  "%{shared:crtendS%O%s; \
++    : %{" PIE_SPEC ":crtendS%O%s} %{" NO_PIE_SPEC ":crtend%O%s}} \
+    %:if-exists(crtn%O%s)"
+ 
+ #undef ENDFILE_SPEC
