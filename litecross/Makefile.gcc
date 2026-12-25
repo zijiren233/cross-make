@@ -611,7 +611,11 @@ find . -type l | while read link; do \
 done
 endef
 
-# Shell script to fix FreeBSD broken symlinks (../../lib/foo -> foo)
+# Shell script to fix FreeBSD broken symlinks (../../lib/foo -> foo), and to
+# write the linker script of libc++ over with the names of its directory: the
+# one of the system names /usr/lib/libcxxrt.so, a path the sysroot does not
+# have. The cc crate links C++ code of the FreeBSD targets against libc++
+# whatever the compiler is.
 # Usage: cd target_lib_dir && $(FREEBSD_FIX_SYMLINKS)
 define FREEBSD_FIX_SYMLINKS
 find . -type l | while read link; do \
@@ -628,6 +632,9 @@ if [ -f libgcc_s.so.1 ]; then \
 fi; \
 if [ -f libc.so.7 ]; then \
 	rm -f libc.so && ln -sf libc.so.7 libc.so; \
+fi; \
+if [ -f libc++.so.1 ] && [ -f libcxxrt.so ] && grep -q '/usr/lib/libcxxrt.so' libc++.so; then \
+	rm -f libc++.so && printf 'GROUP ( libc++.so.1 libcxxrt.so )\n' > libc++.so; \
 fi
 endef
 
