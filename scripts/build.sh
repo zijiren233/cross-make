@@ -1171,6 +1171,16 @@ function BuildClang() {
       rm -f mingw-smoke.cc mingw-smoke.exe
       return 1
     fi
+    rm -f mingw-smoke.exe
+    # rustc and the cc crate on a host of Windows give the driver the target
+    # as x86_64-pc-windows-gnu: the configuration of the toolchain has to stand
+    # under that name as well, or the headers and the runtime libraries of C++
+    # are not found
+    if ! "${DIST_NAME}/bin/x86_64-w64-mingw32-clang++" --target=x86_64-pc-windows-gnu -pthread mingw-smoke.cc -o mingw-smoke.exe || ! file mingw-smoke.exe | grep -q "PE.*Windows"; then
+      echo "mingw C++ smoke error under the name of rustc: x86_64-pc-windows-gnu"
+      rm -f mingw-smoke.cc mingw-smoke.exe
+      return 1
+    fi
     rm -f mingw-smoke.cc mingw-smoke.exe
     echo "mingw C++ smoke OK"
   else
