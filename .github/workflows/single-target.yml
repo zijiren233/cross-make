@@ -456,12 +456,14 @@ jobs:
   # Windows-hosted clang: run the cross-compiled toolchain natively
   # (clang-windows-test.yml). The job counts as skipped when the build
   # failed and no artifact of another run is named, and the release waits
-  # for its success.
+  # for its success. The workflow asks for contents: read besides, and a
+  # reusable workflow may ask for nothing the calling job does not grant.
   windows-test:
     name: Windows test (${{ needs.setup.outputs.test-runner }})
     needs: [setup, build]
     if: always() && startsWith(inputs.platform, 'windows') && inputs.target == 'clang' && needs.setup.result == 'success'
     permissions:
+      contents: read
       actions: read
     uses: ./.github/workflows/clang-windows-test.yml
     with:
