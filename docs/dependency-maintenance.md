@@ -764,7 +764,7 @@ It belongs to the clang toolchain (`build.sh -e clang`, `sources.sh -T clang`). 
 
 They are built as host dependencies of the clang toolchain; zstd is also used by GCC. `ZLIB_SITE` is the GitHub release page, because `zlib.net` dropped the old tarballs, and the download rule reads the version from the archive name. The CMake of libxml2 prints `2.9.13` during the build; that is a fallback string.
 
-The `configure` of libxml2 stops with `pkg-config not found` when the host has none, whatever `--with-zlib` says; the check is unconditional in 2.15. The containers of `single-target.yml` and `clang-toolchain.yml` install `pkgconf` for the clang build, and the macOS runners carry it in their image.
+The `configure` of libxml2 stops with `pkg-config not found` when the host has none, whatever `--with-zlib` says; the check is unconditional in 2.15. The containers of `single-target.yml` install `pkgconf` for the clang build, and the macOS runners carry it in their image.
 
 ### 6.14 The macOS host
 
