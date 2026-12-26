@@ -2,6 +2,7 @@
 # The build directory links to this makefile. Resolve the link before
 # locating the launcher source in the repository.
 WIN_LAUNCHER_SRC := $(dir $(realpath $(lastword $(MAKEFILE_LIST))))../extra/win-launcher.c
+LD_WRAPPER_SH := $(dir $(realpath $(lastword $(MAKEFILE_LIST))))../extra/ld-wrapper.sh
 
 OUTPUT = $(CURDIR)/output-clang
 CCACHE =
@@ -741,6 +742,11 @@ install-configs_%: $(DESTDIR)$(OUTPUT)/clang/bin/clang
 		done;; \
 	esac
 
+# The ld of the mingw targets is a script, not a symlink: lld links ELF
+# unless "-m <emulation>" is its first argument, which the script gives
+# (extra/ld-wrapper.sh; the launcher of the Windows packages gives the same).
+# The alias goes before the copy: over an existing output it is a symlink,
+# and a copy would write through it into ld.lld.
 install-symlinks_%: | $(DESTDIR)$(OUTPUT)/bin/
 	cd $(DESTDIR)$(OUTPUT)/bin && ln -sf ../clang/bin/clang $*-clang
 	cd $(DESTDIR)$(OUTPUT)/bin && ln -sf ../clang/bin/clang++ $*-clang++
@@ -749,7 +755,7 @@ install-symlinks_%: | $(DESTDIR)$(OUTPUT)/bin/
 	cd $(DESTDIR)$(OUTPUT)/bin && ln -sf ../clang/bin/clang-cpp $*-cpp
 	cd $(DESTDIR)$(OUTPUT)/bin && ln -sf ../clang/bin/clang $*-cc
 	cd $(DESTDIR)$(OUTPUT)/bin && ln -sf ../clang/bin/clang++ $*-c++
-	cd $(DESTDIR)$(OUTPUT)/bin && ln -sf ../clang/bin/ld.lld $*-ld
+	case "$*" in *-w64-mingw32) rm -f $(DESTDIR)$(OUTPUT)/bin/$*-ld && cp $(LD_WRAPPER_SH) $(DESTDIR)$(OUTPUT)/bin/$*-ld && chmod 755 $(DESTDIR)$(OUTPUT)/bin/$*-ld;; *) cd $(DESTDIR)$(OUTPUT)/bin && ln -sf ../clang/bin/ld.lld $*-ld;; esac
 	$(foreach t,$(TOOLS),cd $(DESTDIR)$(OUTPUT)/bin && ln -sf ../clang/bin/$(t) $*-$(subst llvm-,,$(t);))
 
 clean:
