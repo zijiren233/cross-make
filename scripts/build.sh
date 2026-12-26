@@ -1207,9 +1207,10 @@ function BuildClang() {
     echo "mingw C++ smoke OK"
     # The archiver and the indexer of LLVM under the name of every target:
     # CMake archives a library built with interprocedural optimization with
-    # them and finds no other. An archive of bitcode is made through them
+    # them and finds no other. An archive of bitcode is made through them.
+    # The names of llvm themselves end in -ar as well and are left out.
     local alias_target
-    for alias_target in $(cd "${DIST_NAME}/bin" && ls ./*-ar | sed 's#^\./##; s#-ar$##'); do
+    for alias_target in $(cd "${DIST_NAME}/bin" && ls ./*-ar | sed 's#^\./##' | grep -v -e '^llvm-' -e '-llvm-ar$' | sed 's#-ar$##'); do
       if [ ! -e "${DIST_NAME}/bin/${alias_target}-llvm-ar" ] || [ ! -e "${DIST_NAME}/bin/${alias_target}-llvm-ranlib" ]; then
         echo "llvm-ar alias missing: ${alias_target}"
         return 1
