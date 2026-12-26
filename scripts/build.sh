@@ -1222,6 +1222,20 @@ function BuildClang() {
     }
     rm -f llvm-ar-smoke.c llvm-ar-smoke.o llvm-ar-smoke.a
     echo "llvm-ar alias smoke OK"
+    # mingw OpenMP smoke: the header and the import library of the runtime
+    # stand in the tree of the target, found through the sysroot alone, and
+    # the program imports the DLL of the runtime
+    printf '#include <omp.h>\nint main(void){ return omp_get_max_threads() > 0 ? 0 : 1; }\n' >mingw-omp-smoke.c
+    for tgt in i586-w64-mingw32 i686-w64-mingw32 x86_64-w64-mingw32 aarch64-w64-mingw32; do
+      if ! "${DIST_NAME}/bin/${tgt}-clang" -fopenmp mingw-omp-smoke.c -o mingw-omp-smoke.exe || ! file mingw-omp-smoke.exe | grep -q "PE.*Windows" || ! grep -qa 'libomp.dll' mingw-omp-smoke.exe; then
+        echo "mingw OpenMP smoke error: ${tgt}"
+        rm -f mingw-omp-smoke.c mingw-omp-smoke.exe
+        return 1
+      fi
+      rm -f mingw-omp-smoke.exe
+    done
+    rm -f mingw-omp-smoke.c
+    echo "mingw OpenMP smoke OK"
   else
     local EXIT_CODE=$?
     if [ ! "$LOG_TO_STD" ]; then
@@ -1257,6 +1271,9 @@ function BuildClang() {
       "${WIN_DIST}/bin/${CANADIAN_HOST}-ar.exe" \
       "${WIN_DIST}/bin/${CANADIAN_HOST}-llvm-ar.exe" \
       "${WIN_DIST}/bin/${CANADIAN_HOST}-llvm-ranlib.exe" \
+      "${WIN_DIST}/${CANADIAN_HOST}/include/omp.h" \
+      "${WIN_DIST}/${CANADIAN_HOST}/lib/libomp.dll.a" \
+      "${WIN_DIST}/${CANADIAN_HOST}/bin/libomp.dll" \
       "${WIN_DIST}/bin/x86_64-linux-musl-clang.exe" \
       "${WIN_DIST}/bin/x86_64-linux-musl-ar.exe" \
       "${WIN_DIST}/bin/ld.lld.exe" \

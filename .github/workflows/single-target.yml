@@ -702,6 +702,31 @@ jobs:
           "C++ smoke OK"
           exit 0
 
+      # The OpenMP runtime of the mingw targets is a DLL, the only form LLVM
+      # builds on Windows: a program finds it when it is beside the
+      # executable. A program of i686 runs on the system of x86_64 as well.
+      - name: Native OpenMP
+        shell: pwsh
+        run: |
+          $hostArch = "${{ needs.setup.outputs.clang-host }}".Split('-')[0]
+          Set-Content -Path omp.c -Value '#include <omp.h>', '#include <stdio.h>', 'int main(void) {', '  int n = 0;', '  #pragma omp parallel', '  {', '    #pragma omp atomic', '    n++;', '  }', '  printf("%d %d\n", n, omp_get_max_threads());', '  return n == omp_get_max_threads() ? 0 : 1;', '}'
+          $runtimes = [ordered]@{ 'i686-w64-mingw32' = 'i686'; 'x86_64-w64-mingw32' = 'x86_64'; 'aarch64-w64-mingw32' = 'aarch64' }
+          foreach ($mingw in $runtimes.Keys) {
+            $arch = $runtimes[$mingw]
+            if (-not (Test-Path "$mingw/bin/libomp.dll")) { "no libomp.dll for $mingw"; exit 1 }
+            & ./bin/$mingw-clang.exe -fopenmp omp.c -o "smokeomp-$arch.exe" 2>&1 | ForEach-Object { "$_" }
+            "clang -fopenmp exit for ${mingw}: $LASTEXITCODE"
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path "smokeomp-$arch.exe")) { "no OpenMP program for $mingw"; exit 1 }
+            # a program of another architecture than the runner's is linked alone
+            if ($arch -ne $hostArch -and -not ($arch -eq 'i686' -and $hostArch -eq 'x86_64')) { continue }
+            Copy-Item "$mingw/bin/libomp.dll" ./libomp.dll -Force
+            & "./smokeomp-$arch.exe"
+            "smokeomp-$arch exit: $LASTEXITCODE"
+            if ($LASTEXITCODE -ne 0) { "the OpenMP program of $mingw returned $LASTEXITCODE"; exit 1 }
+          }
+          "OpenMP smoke OK"
+          exit 0
+
       # rustc and the cc crate on a host of Windows give the driver the target
       # as rustc spells it, x86_64-pc-windows-gnu: the configuration of the
       # toolchain has to stand under that name too

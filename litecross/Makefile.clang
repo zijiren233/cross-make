@@ -330,7 +330,7 @@ FULL_LLVM_CONFIG += $(foreach t,i586-w64-mingw32 i686-w64-mingw32 x86_64-w64-min
 
 all: llvm musl mingw
 
-install: install-llvm install-musl install-zlib install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks
+install: install-llvm install-musl install-zlib install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks install-openmp
 
 llvm: | obj_llvm/.lc_built_3
 musl: | $(foreach t,$(TARGETS),obj_musl/$(t)/.lc_built)
@@ -343,7 +343,7 @@ install-winbuiltins: $(foreach t,$(WIN_BUILTIN_TARGETS),install-winbuiltins_$(t)
 install-symlinks: $(foreach t,$(TARGETS) $(MINGW_TARGETS),install-symlinks_$(t))
 install-mingw: $(foreach t,$(MINGW_TARGETS),install-mingw_$(t))
 
-.PHONY: all llvm musl mingw install-llvm install-musl install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks install-win clean
+.PHONY: all llvm musl mingw install-llvm install-musl install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks install-openmp install-win clean
 
 src_llvm: | $(LLVM_SRCDIR)
 	ln -sf $(LLVM_SRCDIR) $@
@@ -561,7 +561,7 @@ obj_llvm_win/launcher.exe: $(WIN_LAUNCHER_SRC) | obj_llvm_win/ install-llvm inst
 # the same names install-symlinks_% gives every target on unix, plus windres
 WIN_ALIASES = clang clang++ gcc g++ cpp cc c++ ld windres llvm-ar llvm-ranlib $(foreach tool,$(TOOLS),$(subst llvm-,,$(tool)))
 WIN_OUTPUT_ABS = $(abspath $(WIN_OUTPUT))
-install-win: | obj_llvm_win/.lc_built obj_llvm_win/launcher.exe install-llvm install-musl install-zlib install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks
+install-win: | obj_llvm_win/.lc_built obj_llvm_win/launcher.exe install-llvm install-musl install-zlib install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks install-openmp
 	rm -rf $(if $(DESTDIR),$(DESTDIR)$(WIN_OUTPUT_ABS),$(WIN_OUTPUT_ABS))
 	mkdir -p $(if $(DESTDIR),$(DESTDIR)$(WIN_OUTPUT_ABS),$(WIN_OUTPUT_ABS))
 	cp -a $(DESTDIR)$(OUTPUT)/. $(if $(DESTDIR),$(DESTDIR)$(WIN_OUTPUT_ABS),$(WIN_OUTPUT_ABS))/
@@ -705,6 +705,36 @@ install-mingw_%: | obj_sysroot/%/.lc_mingw_headers obj_mingw_crt/%/.lc_built obj
 	done
 	test -d "$(abspath $(DESTDIR)$(OUTPUT))/$*/share/doc/mingw-w64"
 
+# ---- OpenMP runtime for the mingw targets ----
+# Built as llvm-mingw builds it (build-openmp.sh): a runtimes build of openmp
+# through the installed wrappers of the target, which give it the sysroot,
+# installed into the tree of the target: the header beside the headers of
+# the sysroot, where -fopenmp finds it with no configuration of its own, and
+# the import library beside the other libraries. On Windows the runtime is a
+# DLL, the only form LLVM builds there, so it ships in bin/ of the target and
+# a program that uses it carries it along.
+# The assembly files of x86_64 want the 64-bit mode named.
+LIBOMP_CONFIG_x86_64-w64-mingw32 = -DLIBOMP_ASMFLAGS=-m64
+obj_openmp/%/.lc_built: | obj_openmp/%/ src_llvm install-llvm install-configs_% install-mingw_% install-symlinks_%
+	cd obj_openmp/$* && cmake -G "Ninja" -Wno-dev \
+		-DCMAKE_BUILD_TYPE=Release \
+		-DCMAKE_INSTALL_PREFIX='$(abspath $(DESTDIR)$(OUTPUT))/$*' \
+		-DCMAKE_C_COMPILER='$(abspath $(DESTDIR)$(OUTPUT))/bin/$*-clang' \
+		-DCMAKE_CXX_COMPILER='$(abspath $(DESTDIR)$(OUTPUT))/bin/$*-clang++' \
+		-DCMAKE_RC_COMPILER='$(abspath $(DESTDIR)$(OUTPUT))/bin/$*-windres' \
+		-DCMAKE_ASM_MASM_COMPILER='$(abspath $(DESTDIR)$(OUTPUT))/clang/bin/llvm-ml' \
+		-DCMAKE_SYSTEM_NAME=Windows \
+		-DCMAKE_AR='$(abspath $(DESTDIR)$(OUTPUT))/clang/bin/llvm-ar' \
+		-DCMAKE_RANLIB='$(abspath $(DESTDIR)$(OUTPUT))/clang/bin/llvm-ranlib' \
+		-DLLVM_ENABLE_RUNTIMES=openmp \
+		-DLIBOMP_ENABLE_SHARED=ON \
+		$(LIBOMP_CONFIG_$*) \
+		../../src_llvm/runtimes && \
+	ninja && ninja install && \
+	rm -f '$(abspath $(DESTDIR)$(OUTPUT))/$*/bin/'*iomp5md* '$(abspath $(DESTDIR)$(OUTPUT))/$*/lib/'*iomp5md*
+	touch $@
+
+install-openmp: $(foreach t,$(MINGW_TARGETS),obj_openmp/$(t)/.lc_built)
 
 # The driver looks up implicit config files by the *normalized* form of the
 # triple the wrapper was invoked as (arm-linux-musleabihf-clang reads
