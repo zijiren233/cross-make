@@ -559,7 +559,7 @@ obj_llvm_win/launcher.exe: $(WIN_LAUNCHER_SRC) | obj_llvm_win/ install-llvm inst
 	$(DESTDIR)$(OUTPUT)/bin/$(CLANG_HOST_TRIPLE)-clang -O2 -Wall -Wextra -Werror -s -o $@ $<
 
 # the same names install-symlinks_% gives every target on unix, plus windres
-WIN_ALIASES = clang clang++ gcc g++ cpp cc c++ ld windres $(foreach tool,$(TOOLS),$(subst llvm-,,$(tool)))
+WIN_ALIASES = clang clang++ gcc g++ cpp cc c++ ld windres llvm-ar llvm-ranlib $(foreach tool,$(TOOLS),$(subst llvm-,,$(tool)))
 WIN_OUTPUT_ABS = $(abspath $(WIN_OUTPUT))
 install-win: | obj_llvm_win/.lc_built obj_llvm_win/launcher.exe install-llvm install-musl install-zlib install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks
 	rm -rf $(if $(DESTDIR),$(DESTDIR)$(WIN_OUTPUT_ABS),$(WIN_OUTPUT_ABS))
@@ -757,6 +757,13 @@ install-symlinks_%: | $(DESTDIR)$(OUTPUT)/bin/
 	cd $(DESTDIR)$(OUTPUT)/bin && ln -sf ../clang/bin/clang++ $*-c++
 	case "$*" in *-w64-mingw32) rm -f $(DESTDIR)$(OUTPUT)/bin/$*-ld && cp $(LD_WRAPPER_SH) $(DESTDIR)$(OUTPUT)/bin/$*-ld && chmod 755 $(DESTDIR)$(OUTPUT)/bin/$*-ld;; *) cd $(DESTDIR)$(OUTPUT)/bin && ln -sf ../clang/bin/ld.lld $*-ld;; esac
 	$(foreach t,$(TOOLS),cd $(DESTDIR)$(OUTPUT)/bin && ln -sf ../clang/bin/$(t) $*-$(subst llvm-,,$(t);))
+	# The archiver and the indexer of LLVM under the name of the target: the
+	# names CMake archives a library built with interprocedural optimization
+	# under, which it looks for as llvm-ar and llvm-ranlib behind the prefix
+	# of the compiler and, failing that, takes LTO for unsupported (llvm-mingw
+	# ships the same two, its #302)
+	cd $(DESTDIR)$(OUTPUT)/bin && ln -sf ../clang/bin/llvm-ar $*-llvm-ar
+	cd $(DESTDIR)$(OUTPUT)/bin && ln -sf ../clang/bin/llvm-ranlib $*-llvm-ranlib
 
 clean:
 	rm -rf src_* obj_*

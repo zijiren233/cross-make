@@ -563,7 +563,9 @@ jobs:
             'cpp c-only.c -o cpp.i',
             'ld --version',
             'ar --version',
+            'llvm-ar --version',
             'ranlib --version',
+            'llvm-ranlib --version',
             'nm --version',
             'objcopy --version',
             'objdump --version',
@@ -624,6 +626,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "ranlib failed" }
           $syms = & ./bin/$t-nm.exe libobj.a
           if ($LASTEXITCODE -ne 0 -or -not ($syms -match ' f$')) { "launcher check failed: nm through the launcher"; exit 1 }
+          # the archiver and the indexer of LLVM under the name of the target,
+          # the names CMake takes for a library built with interprocedural
+          # optimization: an archive of bitcode through them
+          & ./bin/$t-clang.exe -flto -c obj.c -o lto.o
+          if ($LASTEXITCODE -ne 0) { "launcher check failed: compile with -flto"; exit 1 }
+          & ./bin/$t-llvm-ar.exe qc liblto.a lto.o
+          if ($LASTEXITCODE -ne 0) { "launcher check failed: llvm-ar"; exit 1 }
+          & ./bin/$t-llvm-ranlib.exe liblto.a
+          if ($LASTEXITCODE -ne 0) { "launcher check failed: llvm-ranlib"; exit 1 }
+          $lto = & ./bin/$t-nm.exe liblto.a
+          if ($LASTEXITCODE -ne 0 -or -not ($lto -match ' f$')) { "launcher check failed: the archive of bitcode"; exit 1 }
           & ./bin/$t-strip.exe -o stripped.o obj.o
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path stripped.o)) { throw "strip failed" }
           & ./bin/$t-objdump.exe -d stripped.o | Out-Null

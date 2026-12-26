@@ -1201,6 +1201,27 @@ function BuildClang() {
     done
     rm -f mingw-smoke.cc
     echo "mingw C++ smoke OK"
+    # The archiver and the indexer of LLVM under the name of every target:
+    # CMake archives a library built with interprocedural optimization with
+    # them and finds no other. An archive of bitcode is made through them
+    local alias_target
+    for alias_target in $(cd "${DIST_NAME}/bin" && ls ./*-ar | sed 's#^\./##; s#-ar$##'); do
+      if [ ! -e "${DIST_NAME}/bin/${alias_target}-llvm-ar" ] || [ ! -e "${DIST_NAME}/bin/${alias_target}-llvm-ranlib" ]; then
+        echo "llvm-ar alias missing: ${alias_target}"
+        return 1
+      fi
+    done
+    printf 'int f(void){return 1;}\n' >llvm-ar-smoke.c
+    "${DIST_NAME}/bin/x86_64-w64-mingw32-clang" -flto -c llvm-ar-smoke.c -o llvm-ar-smoke.o && \
+      rm -f llvm-ar-smoke.a && "${DIST_NAME}/bin/x86_64-w64-mingw32-llvm-ar" qc llvm-ar-smoke.a llvm-ar-smoke.o && \
+      "${DIST_NAME}/bin/x86_64-w64-mingw32-llvm-ranlib" llvm-ar-smoke.a && \
+      "${DIST_NAME}/bin/x86_64-w64-mingw32-nm" llvm-ar-smoke.a | grep -q ' f$' || {
+      echo "llvm-ar alias smoke error: the archive of bitcode was not made or read back"
+      rm -f llvm-ar-smoke.c llvm-ar-smoke.o llvm-ar-smoke.a
+      return 1
+    }
+    rm -f llvm-ar-smoke.c llvm-ar-smoke.o llvm-ar-smoke.a
+    echo "llvm-ar alias smoke OK"
   else
     local EXIT_CODE=$?
     if [ ! "$LOG_TO_STD" ]; then
@@ -1234,6 +1255,8 @@ function BuildClang() {
       "${WIN_DIST}/bin/${CANADIAN_HOST}-dlltool.exe" \
       "${WIN_DIST}/bin/${CANADIAN_HOST}-ld.exe" \
       "${WIN_DIST}/bin/${CANADIAN_HOST}-ar.exe" \
+      "${WIN_DIST}/bin/${CANADIAN_HOST}-llvm-ar.exe" \
+      "${WIN_DIST}/bin/${CANADIAN_HOST}-llvm-ranlib.exe" \
       "${WIN_DIST}/bin/x86_64-linux-musl-clang.exe" \
       "${WIN_DIST}/bin/x86_64-linux-musl-ar.exe" \
       "${WIN_DIST}/bin/ld.lld.exe" \
