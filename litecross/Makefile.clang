@@ -746,13 +746,14 @@ install-openmp: $(foreach t,$(MINGW_TARGETS),obj_openmp/$(t)/.lc_built)
 # rustc and the cc crate on a host of Windows name the mingw targets
 # x86_64-pc-windows-gnu, a spelling the driver keeps as it is: given on the
 # command line it wins over the one of the wrapper, and no file above matches.
-# The mingw targets get their configuration under that name too. The driver
-# derives the directory of the runtime libraries and the path of the builtins
-# from the triple as it is spelled, so the configuration names the directory
-# of the libraries behind a -L. The builtins it looks for under the name of
-# the system as well, with the architecture in the file name (i386 for every
-# 32-bit x86), where llvm-mingw keeps them: so placed they are found under
-# every spelling of the target.
+# The toolchain files of vcpkg spell them x86_64-windows-gnu, without a
+# vendor (llvm-mingw #321). The mingw targets get their configuration under
+# both names. The driver derives the directory of the runtime libraries and
+# the path of the builtins from the triple as it is spelled, so the
+# configuration names the directory of the libraries behind a -L. The
+# builtins it looks for under the name of the system as well, with the
+# architecture in the file name (i386 for every 32-bit x86), where llvm-mingw
+# keeps them: so placed they are found under every spelling of the target.
 install-configs_%: $(DESTDIR)$(OUTPUT)/clang/bin/clang
 	triple=$$($(DESTDIR)$(OUTPUT)/clang/bin/clang --target=$* -print-target-triple); \
 	extra="$(TARGET_CONFIG_$*)"; \
@@ -761,11 +762,14 @@ install-configs_%: $(DESTDIR)$(OUTPUT)/clang/bin/clang
 	echo "--target=$* --sysroot=<CFGDIR>/../../$* $$extra" > $(DESTDIR)$(OUTPUT)/clang/bin/$$triple-clang++.cfg; \
 	echo "--target=$* --sysroot=<CFGDIR>/../../$* $$extra" > $(DESTDIR)$(OUTPUT)/clang/bin/$$triple-clang-cpp.cfg; \
 	case "$*" in *-w64-mingw32) \
-		rust=$$($(DESTDIR)$(OUTPUT)/clang/bin/clang --target=$$(echo "$*" | sed 's/-w64-mingw32$$/-pc-windows-gnu/') -print-target-triple); \
-		for mode in clang clang++ clang-cpp; do \
-			echo "--target=$* --sysroot=<CFGDIR>/../../$* $$extra -L<CFGDIR>/../lib/$$triple" > $(DESTDIR)$(OUTPUT)/clang/bin/$$rust-$$mode.cfg; \
+		arch=$*; arch=$${arch%%-*}; \
+		for other in "$$arch-pc-windows-gnu" "$$arch-windows-gnu"; do \
+			name=$$($(DESTDIR)$(OUTPUT)/clang/bin/clang --target=$$other -print-target-triple); \
+			for mode in clang clang++ clang-cpp; do \
+				echo "--target=$* --sysroot=<CFGDIR>/../../$* $$extra -L<CFGDIR>/../lib/$$triple" > $(DESTDIR)$(OUTPUT)/clang/bin/$$name-$$mode.cfg; \
+			done; \
 		done; \
-		arch=$*; arch=$${arch%%-*}; case "$$arch" in i586|i686) arch=i386;; esac; \
+		case "$$arch" in i586|i686) arch=i386;; esac; \
 		for builtins in $(DESTDIR)$(OUTPUT)/clang/lib/clang/*/lib/$$triple/libclang_rt.builtins.a; do \
 			[ -f "$$builtins" ] || continue; \
 			mkdir -p "$${builtins%$$triple/*}windows" && cp "$$builtins" "$${builtins%$$triple/*}windows/libclang_rt.builtins-$$arch.a" || exit 1; \

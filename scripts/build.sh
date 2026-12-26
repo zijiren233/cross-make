@@ -1156,15 +1156,19 @@ function BuildClang() {
       fi
       rm -f mingw-smoke.exe
       # rustc and the cc crate on a host of Windows give the driver the target
-      # as rustc spells it, <arch>-pc-windows-gnu: the configuration of the
-      # toolchain has to stand under that name too, or the headers and the
-      # runtime libraries of C++ are not found
-      if ! "${DIST_NAME}/bin/${tgt}-clang" "--target=${tgt%%-w64-mingw32}-pc-windows-gnu" mingw-smoke.c -o mingw-smoke.exe || ! file mingw-smoke.exe | grep -q "PE.*Windows"; then
-        echo "mingw smoke error under the name of rustc: ${tgt}"
-        rm -f mingw-smoke.c mingw-smoke.exe
-        return 1
-      fi
-      rm -f mingw-smoke.c mingw-smoke.exe
+      # as rustc spells it, <arch>-pc-windows-gnu, and the toolchain files of
+      # vcpkg spell it <arch>-windows-gnu, without a vendor: the configuration
+      # of the toolchain has to stand under those names too, or the headers
+      # and the runtime libraries of C++ are not found
+      for name in "${tgt%%-w64-mingw32}-pc-windows-gnu" "${tgt%%-w64-mingw32}-windows-gnu"; do
+        if ! "${DIST_NAME}/bin/${tgt}-clang" "--target=${name}" mingw-smoke.c -o mingw-smoke.exe || ! file mingw-smoke.exe | grep -q "PE.*Windows"; then
+          echo "mingw smoke error under the name ${name}: ${tgt}"
+          rm -f mingw-smoke.c mingw-smoke.exe
+          return 1
+        fi
+        rm -f mingw-smoke.exe
+      done
+      rm -f mingw-smoke.c
     done
     # The ld alias names the COFF emulation to lld, which links ELF without
     printf '__declspec(dllexport) int f(void){return 3;}\n__declspec(dllexport) int __stdcall DllMainCRTStartup(void *a, unsigned b, void *c) { (void)a; (void)b; (void)c; return 1; }\n' >mingw-ld.c
@@ -1181,11 +1185,11 @@ function BuildClang() {
     # mingw C++ smoke: libc++/libc++abi/libunwind link a full program; the
     # mingw runtimes are built static-only, so the output must not import
     # any of our runtime DLLs (they would not ship next to user binaries).
-    # Every mingw target, by the name of the wrapper and under the name rustc
-    # spells it
+    # Every mingw target, by the name of the wrapper and under the names
+    # rustc and the toolchain files of vcpkg spell it
     printf '#include <iostream>\n#include <thread>\nint main(){std::thread t([]{});t.join();std::cout<<"ok"<<std::endl;}\n' >mingw-smoke.cc
     for tgt in i586-w64-mingw32 i686-w64-mingw32 x86_64-w64-mingw32 aarch64-w64-mingw32; do
-      for name in "${tgt}" "${tgt%%-w64-mingw32}-pc-windows-gnu"; do
+      for name in "${tgt}" "${tgt%%-w64-mingw32}-pc-windows-gnu" "${tgt%%-w64-mingw32}-windows-gnu"; do
         if ! "${DIST_NAME}/bin/${tgt}-clang++" --target=${name} -pthread mingw-smoke.cc -o mingw-smoke.exe || ! file mingw-smoke.exe | grep -q "PE.*Windows"; then
           echo "mingw C++ smoke error: ${tgt} as ${name}"
           rm -f mingw-smoke.cc mingw-smoke.exe

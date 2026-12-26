@@ -728,13 +728,15 @@ jobs:
           exit 0
 
       # rustc and the cc crate on a host of Windows give the driver the target
-      # as rustc spells it, x86_64-pc-windows-gnu: the configuration of the
-      # toolchain has to stand under that name too
-      - name: Native C, C++ and DLL under the name of rustc
+      # as rustc spells it, x86_64-pc-windows-gnu; the toolchain files of vcpkg
+      # spell it x86_64-windows-gnu, without a vendor: the configuration of the
+      # toolchain has to stand under both names
+      - name: Native C, C++ and DLL under the other names of the target
         shell: pwsh
         run: |
           $t = "${{ needs.setup.outputs.clang-host }}"
           $rust = $t -replace '-w64-mingw32$', '-pc-windows-gnu'
+          $vcpkg = $t -replace '-w64-mingw32$', '-windows-gnu'
           & ./bin/$t-clang.exe "--target=$rust" smoke.c -o smoke-rust.exe 2>&1 | ForEach-Object { "$_" }
           "clang exit: $LASTEXITCODE"
           if (-not (Test-Path smoke-rust.exe)) { "no smoke-rust.exe"; exit 1 }
@@ -747,11 +749,23 @@ jobs:
           & ./smokepp-rust.exe
           "smokepp exit: $LASTEXITCODE"
           if ($LASTEXITCODE -ne 0) { "smokepp-rust.exe returned $LASTEXITCODE"; exit 1 }
+          & ./bin/$t-clang++.exe "--target=$vcpkg" -pthread smoke.cc -o smokepp-vcpkg.exe 2>&1 | ForEach-Object { "$_" }
+          "clang++ exit under the name of vcpkg: $LASTEXITCODE"
+          if (-not (Test-Path smokepp-vcpkg.exe)) { "no smokepp-vcpkg.exe"; exit 1 }
+          & ./smokepp-vcpkg.exe
+          "smokepp exit: $LASTEXITCODE"
+          if ($LASTEXITCODE -ne 0) { "smokepp-vcpkg.exe returned $LASTEXITCODE"; exit 1 }
           Set-Content -Path lib.c -Value '__declspec(dllexport) int f(void){return 3;}'
           & ./bin/$t-clang.exe "--target=$rust" -shared lib.c -o smokelib.dll 2>&1 | ForEach-Object { "$_" }
           "shared link exit: $LASTEXITCODE"
           if (-not (Test-Path smokelib.dll)) { "no smokelib.dll"; exit 1 }
-          "C, C++ and DLL under the name of rustc OK"
+          & ./bin/$t-clang.exe "--target=$vcpkg" smoke.c -o smoke-vcpkg.exe 2>&1 | ForEach-Object { "$_" }
+          "clang exit under the name of vcpkg: $LASTEXITCODE"
+          if (-not (Test-Path smoke-vcpkg.exe)) { "no smoke-vcpkg.exe"; exit 1 }
+          & ./smoke-vcpkg.exe
+          "smoke exit: $LASTEXITCODE"
+          if ($LASTEXITCODE -ne 42) { "smoke-vcpkg.exe returned $LASTEXITCODE, want 42"; exit 1 }
+          "C, C++ and DLL under the other names of the target OK"
           exit 0
 
       - name: Cross out to linux-musl (canadian check)
