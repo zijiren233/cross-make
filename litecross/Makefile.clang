@@ -718,7 +718,10 @@ install-mingw_%: | obj_sysroot/%/.lc_mingw_headers obj_mingw_crt/%/.lc_built obj
 # The mingw targets get their configuration under that name too. The driver
 # derives the directory of the runtime libraries and the path of the builtins
 # from the triple as it is spelled, so the configuration names the directory
-# of the libraries behind a -L, and the builtins are there under that name.
+# of the libraries behind a -L. The builtins it looks for under the name of
+# the system as well, with the architecture in the file name (i386 for every
+# 32-bit x86), where llvm-mingw keeps them: so placed they are found under
+# every spelling of the target.
 install-configs_%: $(DESTDIR)$(OUTPUT)/clang/bin/clang
 	triple=$$($(DESTDIR)$(OUTPUT)/clang/bin/clang --target=$* -print-target-triple); \
 	extra="$(TARGET_CONFIG_$*)"; \
@@ -731,9 +734,10 @@ install-configs_%: $(DESTDIR)$(OUTPUT)/clang/bin/clang
 		for mode in clang clang++ clang-cpp; do \
 			echo "--target=$* --sysroot=<CFGDIR>/../../$* $$extra -L<CFGDIR>/../lib/$$triple" > $(DESTDIR)$(OUTPUT)/clang/bin/$$rust-$$mode.cfg; \
 		done; \
-		for builtins in $(DESTDIR)$(OUTPUT)/clang/lib/clang/*/lib/$$triple; do \
-			[ -d "$$builtins" ] || continue; \
-			mkdir -p "$${builtins%$$triple}$$rust" && cp "$$builtins"/* "$${builtins%$$triple}$$rust/" || exit 1; \
+		arch=$*; arch=$${arch%%-*}; case "$$arch" in i586|i686) arch=i386;; esac; \
+		for builtins in $(DESTDIR)$(OUTPUT)/clang/lib/clang/*/lib/$$triple/libclang_rt.builtins.a; do \
+			[ -f "$$builtins" ] || continue; \
+			mkdir -p "$${builtins%$$triple/*}windows" && cp "$$builtins" "$${builtins%$$triple/*}windows/libclang_rt.builtins-$$arch.a" || exit 1; \
 		done;; \
 	esac
 
