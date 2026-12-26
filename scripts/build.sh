@@ -1156,15 +1156,19 @@ function BuildClang() {
       fi
       rm -f mingw-smoke.exe
       # rustc and the cc crate on a host of Windows give the driver the target
-      # as rustc spells it, <arch>-pc-windows-gnu: the configuration of the
-      # toolchain has to stand under that name too, or the headers and the
-      # runtime libraries of C++ are not found
-      if ! "${DIST_NAME}/bin/${tgt}-clang" "--target=${tgt%%-w64-mingw32}-pc-windows-gnu" mingw-smoke.c -o mingw-smoke.exe || ! file mingw-smoke.exe | grep -q "PE.*Windows"; then
-        echo "mingw smoke error under the name of rustc: ${tgt}"
-        rm -f mingw-smoke.c mingw-smoke.exe
-        return 1
-      fi
-      rm -f mingw-smoke.c mingw-smoke.exe
+      # as rustc spells it, <arch>-pc-windows-gnu, and the toolchain files of
+      # vcpkg spell it <arch>-windows-gnu, without a vendor: the configuration
+      # of the toolchain has to stand under those names too, or the headers
+      # and the runtime libraries of C++ are not found
+      for name in "${tgt%%-w64-mingw32}-pc-windows-gnu" "${tgt%%-w64-mingw32}-windows-gnu"; do
+        if ! "${DIST_NAME}/bin/${tgt}-clang" "--target=${name}" mingw-smoke.c -o mingw-smoke.exe || ! file mingw-smoke.exe | grep -q "PE.*Windows"; then
+          echo "mingw smoke error under the name ${name}: ${tgt}"
+          rm -f mingw-smoke.c mingw-smoke.exe
+          return 1
+        fi
+        rm -f mingw-smoke.exe
+      done
+      rm -f mingw-smoke.c
     done
     # The ld alias names the COFF emulation to lld, which links ELF without
     printf '__declspec(dllexport) int f(void){return 3;}\n__declspec(dllexport) int __stdcall DllMainCRTStartup(void *a, unsigned b, void *c) { (void)a; (void)b; (void)c; return 1; }\n' >mingw-ld.c
@@ -1181,11 +1185,11 @@ function BuildClang() {
     # mingw C++ smoke: libc++/libc++abi/libunwind link a full program; the
     # mingw runtimes are built static-only, so the output must not import
     # any of our runtime DLLs (they would not ship next to user binaries).
-    # Every mingw target, by the name of the wrapper and under the name rustc
-    # spells it
+    # Every mingw target, by the name of the wrapper and under the names
+    # rustc and the toolchain files of vcpkg spell it
     printf '#include <iostream>\n#include <thread>\nint main(){std::thread t([]{});t.join();std::cout<<"ok"<<std::endl;}\n' >mingw-smoke.cc
     for tgt in i586-w64-mingw32 i686-w64-mingw32 x86_64-w64-mingw32 aarch64-w64-mingw32; do
-      for name in "${tgt}" "${tgt%%-w64-mingw32}-pc-windows-gnu"; do
+      for name in "${tgt}" "${tgt%%-w64-mingw32}-pc-windows-gnu" "${tgt%%-w64-mingw32}-windows-gnu"; do
         if ! "${DIST_NAME}/bin/${tgt}-clang++" --target=${name} -pthread mingw-smoke.cc -o mingw-smoke.exe || ! file mingw-smoke.exe | grep -q "PE.*Windows"; then
           echo "mingw C++ smoke error: ${tgt} as ${name}"
           rm -f mingw-smoke.cc mingw-smoke.exe
@@ -1201,6 +1205,42 @@ function BuildClang() {
     done
     rm -f mingw-smoke.cc
     echo "mingw C++ smoke OK"
+    # The archiver and the indexer of LLVM under the name of every target:
+    # CMake archives a library built with interprocedural optimization with
+    # them and finds no other. An archive of bitcode is made through them.
+    # The names of llvm themselves end in -ar as well and are left out.
+    local alias_target
+    for alias_target in $(cd "${DIST_NAME}/bin" && ls ./*-ar | sed 's#^\./##' | grep -v -e '^llvm-' -e '-llvm-ar$' | sed 's#-ar$##'); do
+      if [ ! -e "${DIST_NAME}/bin/${alias_target}-llvm-ar" ] || [ ! -e "${DIST_NAME}/bin/${alias_target}-llvm-ranlib" ]; then
+        echo "llvm-ar alias missing: ${alias_target}"
+        return 1
+      fi
+    done
+    printf 'int f(void){return 1;}\n' >llvm-ar-smoke.c
+    "${DIST_NAME}/bin/x86_64-w64-mingw32-clang" -flto -c llvm-ar-smoke.c -o llvm-ar-smoke.o && \
+      rm -f llvm-ar-smoke.a && "${DIST_NAME}/bin/x86_64-w64-mingw32-llvm-ar" qc llvm-ar-smoke.a llvm-ar-smoke.o && \
+      "${DIST_NAME}/bin/x86_64-w64-mingw32-llvm-ranlib" llvm-ar-smoke.a && \
+      "${DIST_NAME}/bin/x86_64-w64-mingw32-nm" llvm-ar-smoke.a | grep -q ' f$' || {
+      echo "llvm-ar alias smoke error: the archive of bitcode was not made or read back"
+      rm -f llvm-ar-smoke.c llvm-ar-smoke.o llvm-ar-smoke.a
+      return 1
+    }
+    rm -f llvm-ar-smoke.c llvm-ar-smoke.o llvm-ar-smoke.a
+    echo "llvm-ar alias smoke OK"
+    # mingw OpenMP smoke: the header and the import library of the runtime
+    # stand in the tree of the target, found through the sysroot alone, and
+    # the program imports the DLL of the runtime
+    printf '#include <omp.h>\nint main(void){ return omp_get_max_threads() > 0 ? 0 : 1; }\n' >mingw-omp-smoke.c
+    for tgt in i586-w64-mingw32 i686-w64-mingw32 x86_64-w64-mingw32 aarch64-w64-mingw32; do
+      if ! "${DIST_NAME}/bin/${tgt}-clang" -fopenmp mingw-omp-smoke.c -o mingw-omp-smoke.exe || ! file mingw-omp-smoke.exe | grep -q "PE.*Windows" || ! grep -qa 'libomp.dll' mingw-omp-smoke.exe; then
+        echo "mingw OpenMP smoke error: ${tgt}"
+        rm -f mingw-omp-smoke.c mingw-omp-smoke.exe
+        return 1
+      fi
+      rm -f mingw-omp-smoke.exe
+    done
+    rm -f mingw-omp-smoke.c
+    echo "mingw OpenMP smoke OK"
   else
     local EXIT_CODE=$?
     if [ ! "$LOG_TO_STD" ]; then
@@ -1234,6 +1274,11 @@ function BuildClang() {
       "${WIN_DIST}/bin/${CANADIAN_HOST}-dlltool.exe" \
       "${WIN_DIST}/bin/${CANADIAN_HOST}-ld.exe" \
       "${WIN_DIST}/bin/${CANADIAN_HOST}-ar.exe" \
+      "${WIN_DIST}/bin/${CANADIAN_HOST}-llvm-ar.exe" \
+      "${WIN_DIST}/bin/${CANADIAN_HOST}-llvm-ranlib.exe" \
+      "${WIN_DIST}/${CANADIAN_HOST}/include/omp.h" \
+      "${WIN_DIST}/${CANADIAN_HOST}/lib/libomp.dll.a" \
+      "${WIN_DIST}/${CANADIAN_HOST}/bin/libomp.dll" \
       "${WIN_DIST}/bin/x86_64-linux-musl-clang.exe" \
       "${WIN_DIST}/bin/x86_64-linux-musl-ar.exe" \
       "${WIN_DIST}/bin/ld.lld.exe" \

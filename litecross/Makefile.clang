@@ -330,7 +330,7 @@ FULL_LLVM_CONFIG += $(foreach t,i586-w64-mingw32 i686-w64-mingw32 x86_64-w64-min
 
 all: llvm musl mingw
 
-install: install-llvm install-musl install-zlib install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks
+install: install-llvm install-musl install-zlib install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks install-openmp
 
 llvm: | obj_llvm/.lc_built_3
 musl: | $(foreach t,$(TARGETS),obj_musl/$(t)/.lc_built)
@@ -343,7 +343,7 @@ install-winbuiltins: $(foreach t,$(WIN_BUILTIN_TARGETS),install-winbuiltins_$(t)
 install-symlinks: $(foreach t,$(TARGETS) $(MINGW_TARGETS),install-symlinks_$(t))
 install-mingw: $(foreach t,$(MINGW_TARGETS),install-mingw_$(t))
 
-.PHONY: all llvm musl mingw install-llvm install-musl install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks install-win clean
+.PHONY: all llvm musl mingw install-llvm install-musl install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks install-openmp install-win clean
 
 src_llvm: | $(LLVM_SRCDIR)
 	ln -sf $(LLVM_SRCDIR) $@
@@ -559,9 +559,9 @@ obj_llvm_win/launcher.exe: $(WIN_LAUNCHER_SRC) | obj_llvm_win/ install-llvm inst
 	$(DESTDIR)$(OUTPUT)/bin/$(CLANG_HOST_TRIPLE)-clang -O2 -Wall -Wextra -Werror -s -o $@ $<
 
 # the same names install-symlinks_% gives every target on unix, plus windres
-WIN_ALIASES = clang clang++ gcc g++ cpp cc c++ ld windres $(foreach tool,$(TOOLS),$(subst llvm-,,$(tool)))
+WIN_ALIASES = clang clang++ gcc g++ cpp cc c++ ld windres llvm-ar llvm-ranlib $(foreach tool,$(TOOLS),$(subst llvm-,,$(tool)))
 WIN_OUTPUT_ABS = $(abspath $(WIN_OUTPUT))
-install-win: | obj_llvm_win/.lc_built obj_llvm_win/launcher.exe install-llvm install-musl install-zlib install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks
+install-win: | obj_llvm_win/.lc_built obj_llvm_win/launcher.exe install-llvm install-musl install-zlib install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks install-openmp
 	rm -rf $(if $(DESTDIR),$(DESTDIR)$(WIN_OUTPUT_ABS),$(WIN_OUTPUT_ABS))
 	mkdir -p $(if $(DESTDIR),$(DESTDIR)$(WIN_OUTPUT_ABS),$(WIN_OUTPUT_ABS))
 	cp -a $(DESTDIR)$(OUTPUT)/. $(if $(DESTDIR),$(DESTDIR)$(WIN_OUTPUT_ABS),$(WIN_OUTPUT_ABS))/
@@ -705,6 +705,36 @@ install-mingw_%: | obj_sysroot/%/.lc_mingw_headers obj_mingw_crt/%/.lc_built obj
 	done
 	test -d "$(abspath $(DESTDIR)$(OUTPUT))/$*/share/doc/mingw-w64"
 
+# ---- OpenMP runtime for the mingw targets ----
+# Built as llvm-mingw builds it (build-openmp.sh): a runtimes build of openmp
+# through the installed wrappers of the target, which give it the sysroot,
+# installed into the tree of the target: the header beside the headers of
+# the sysroot, where -fopenmp finds it with no configuration of its own, and
+# the import library beside the other libraries. On Windows the runtime is a
+# DLL, the only form LLVM builds there, so it ships in bin/ of the target and
+# a program that uses it carries it along.
+# The assembly files of x86_64 want the 64-bit mode named.
+LIBOMP_CONFIG_x86_64-w64-mingw32 = -DLIBOMP_ASMFLAGS=-m64
+obj_openmp/%/.lc_built: | obj_openmp/%/ src_llvm install-llvm install-configs_% install-mingw_% install-symlinks_%
+	cd obj_openmp/$* && cmake -G "Ninja" -Wno-dev \
+		-DCMAKE_BUILD_TYPE=Release \
+		-DCMAKE_INSTALL_PREFIX='$(abspath $(DESTDIR)$(OUTPUT))/$*' \
+		-DCMAKE_C_COMPILER='$(abspath $(DESTDIR)$(OUTPUT))/bin/$*-clang' \
+		-DCMAKE_CXX_COMPILER='$(abspath $(DESTDIR)$(OUTPUT))/bin/$*-clang++' \
+		-DCMAKE_RC_COMPILER='$(abspath $(DESTDIR)$(OUTPUT))/bin/$*-windres' \
+		-DCMAKE_ASM_MASM_COMPILER='$(abspath $(DESTDIR)$(OUTPUT))/clang/bin/llvm-ml' \
+		-DCMAKE_SYSTEM_NAME=Windows \
+		-DCMAKE_AR='$(abspath $(DESTDIR)$(OUTPUT))/clang/bin/llvm-ar' \
+		-DCMAKE_RANLIB='$(abspath $(DESTDIR)$(OUTPUT))/clang/bin/llvm-ranlib' \
+		-DLLVM_ENABLE_RUNTIMES=openmp \
+		-DLIBOMP_ENABLE_SHARED=ON \
+		$(LIBOMP_CONFIG_$*) \
+		../../src_llvm/runtimes && \
+	ninja && ninja install && \
+	rm -f '$(abspath $(DESTDIR)$(OUTPUT))/$*/bin/'*iomp5md* '$(abspath $(DESTDIR)$(OUTPUT))/$*/lib/'*iomp5md*
+	touch $@
+
+install-openmp: $(foreach t,$(MINGW_TARGETS),obj_openmp/$(t)/.lc_built)
 
 # The driver looks up implicit config files by the *normalized* form of the
 # triple the wrapper was invoked as (arm-linux-musleabihf-clang reads
@@ -716,13 +746,14 @@ install-mingw_%: | obj_sysroot/%/.lc_mingw_headers obj_mingw_crt/%/.lc_built obj
 # rustc and the cc crate on a host of Windows name the mingw targets
 # x86_64-pc-windows-gnu, a spelling the driver keeps as it is: given on the
 # command line it wins over the one of the wrapper, and no file above matches.
-# The mingw targets get their configuration under that name too. The driver
-# derives the directory of the runtime libraries and the path of the builtins
-# from the triple as it is spelled, so the configuration names the directory
-# of the libraries behind a -L. The builtins it looks for under the name of
-# the system as well, with the architecture in the file name (i386 for every
-# 32-bit x86), where llvm-mingw keeps them: so placed they are found under
-# every spelling of the target.
+# The toolchain files of vcpkg spell them x86_64-windows-gnu, without a
+# vendor (llvm-mingw #321). The mingw targets get their configuration under
+# both names. The driver derives the directory of the runtime libraries and
+# the path of the builtins from the triple as it is spelled, so the
+# configuration names the directory of the libraries behind a -L. The
+# builtins it looks for under the name of the system as well, with the
+# architecture in the file name (i386 for every 32-bit x86), where llvm-mingw
+# keeps them: so placed they are found under every spelling of the target.
 install-configs_%: $(DESTDIR)$(OUTPUT)/clang/bin/clang
 	triple=$$($(DESTDIR)$(OUTPUT)/clang/bin/clang --target=$* -print-target-triple); \
 	extra="$(TARGET_CONFIG_$*)"; \
@@ -731,11 +762,14 @@ install-configs_%: $(DESTDIR)$(OUTPUT)/clang/bin/clang
 	echo "--target=$* --sysroot=<CFGDIR>/../../$* $$extra" > $(DESTDIR)$(OUTPUT)/clang/bin/$$triple-clang++.cfg; \
 	echo "--target=$* --sysroot=<CFGDIR>/../../$* $$extra" > $(DESTDIR)$(OUTPUT)/clang/bin/$$triple-clang-cpp.cfg; \
 	case "$*" in *-w64-mingw32) \
-		rust=$$($(DESTDIR)$(OUTPUT)/clang/bin/clang --target=$$(echo "$*" | sed 's/-w64-mingw32$$/-pc-windows-gnu/') -print-target-triple); \
-		for mode in clang clang++ clang-cpp; do \
-			echo "--target=$* --sysroot=<CFGDIR>/../../$* $$extra -L<CFGDIR>/../lib/$$triple" > $(DESTDIR)$(OUTPUT)/clang/bin/$$rust-$$mode.cfg; \
+		arch=$*; arch=$${arch%%-*}; \
+		for other in "$$arch-pc-windows-gnu" "$$arch-windows-gnu"; do \
+			name=$$($(DESTDIR)$(OUTPUT)/clang/bin/clang --target=$$other -print-target-triple); \
+			for mode in clang clang++ clang-cpp; do \
+				echo "--target=$* --sysroot=<CFGDIR>/../../$* $$extra -L<CFGDIR>/../lib/$$triple" > $(DESTDIR)$(OUTPUT)/clang/bin/$$name-$$mode.cfg; \
+			done; \
 		done; \
-		arch=$*; arch=$${arch%%-*}; case "$$arch" in i586|i686) arch=i386;; esac; \
+		case "$$arch" in i586|i686) arch=i386;; esac; \
 		for builtins in $(DESTDIR)$(OUTPUT)/clang/lib/clang/*/lib/$$triple/libclang_rt.builtins.a; do \
 			[ -f "$$builtins" ] || continue; \
 			mkdir -p "$${builtins%$$triple/*}windows" && cp "$$builtins" "$${builtins%$$triple/*}windows/libclang_rt.builtins-$$arch.a" || exit 1; \
@@ -757,6 +791,13 @@ install-symlinks_%: | $(DESTDIR)$(OUTPUT)/bin/
 	cd $(DESTDIR)$(OUTPUT)/bin && ln -sf ../clang/bin/clang++ $*-c++
 	case "$*" in *-w64-mingw32) rm -f $(DESTDIR)$(OUTPUT)/bin/$*-ld && cp $(LD_WRAPPER_SH) $(DESTDIR)$(OUTPUT)/bin/$*-ld && chmod 755 $(DESTDIR)$(OUTPUT)/bin/$*-ld;; *) cd $(DESTDIR)$(OUTPUT)/bin && ln -sf ../clang/bin/ld.lld $*-ld;; esac
 	$(foreach t,$(TOOLS),cd $(DESTDIR)$(OUTPUT)/bin && ln -sf ../clang/bin/$(t) $*-$(subst llvm-,,$(t);))
+	# The archiver and the indexer of LLVM under the name of the target: the
+	# names CMake archives a library built with interprocedural optimization
+	# under, which it looks for as llvm-ar and llvm-ranlib behind the prefix
+	# of the compiler and, failing that, takes LTO for unsupported (llvm-mingw
+	# ships the same two, its #302)
+	cd $(DESTDIR)$(OUTPUT)/bin && ln -sf ../clang/bin/llvm-ar $*-llvm-ar
+	cd $(DESTDIR)$(OUTPUT)/bin && ln -sf ../clang/bin/llvm-ranlib $*-llvm-ranlib
 
 clean:
 	rm -rf src_* obj_*
