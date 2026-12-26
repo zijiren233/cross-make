@@ -1166,6 +1166,17 @@ function BuildClang() {
       fi
       rm -f mingw-smoke.c mingw-smoke.exe
     done
+    # The ld alias names the COFF emulation to lld, which links ELF without
+    printf '__declspec(dllexport) int f(void){return 3;}\n__declspec(dllexport) int __stdcall DllMainCRTStartup(void *a, unsigned b, void *c) { (void)a; (void)b; (void)c; return 1; }\n' >mingw-ld.c
+    for tgt in i586-w64-mingw32 i686-w64-mingw32 x86_64-w64-mingw32 aarch64-w64-mingw32; do
+      if ! "${DIST_NAME}/bin/${tgt}-clang" -c mingw-ld.c -o mingw-ld.o || ! "${DIST_NAME}/bin/${tgt}-ld" -shared mingw-ld.o -o mingw-ld.dll || ! file mingw-ld.dll | grep -q "PE.*Windows"; then
+        echo "mingw ld alias error: ${tgt}"
+        rm -f mingw-ld.c mingw-ld.o mingw-ld.dll
+        return 1
+      fi
+      rm -f mingw-ld.o mingw-ld.dll
+    done
+    rm -f mingw-ld.c
     echo "mingw PE link smoke OK"
     # mingw C++ smoke: libc++/libc++abi/libunwind link a full program; the
     # mingw runtimes are built static-only, so the output must not import

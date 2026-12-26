@@ -604,6 +604,17 @@ jobs:
             $format = $machines[$mingw]
             if ($LASTEXITCODE -ne 0 -or $lib -notmatch "Format: $format") { "launcher check failed: $mingw import library is not $format"; exit 1 }
           }
+          # the ld alias names the COFF emulation to lld, which links ELF without
+          Set-Content -Path ld-dll.c -Value '__declspec(dllexport) int f(void){return 3;}', '__declspec(dllexport) int __stdcall DllMainCRTStartup(void *a, unsigned b, void *c) { return 1; }'
+          foreach ($mingw in $machines.Keys) {
+            & "./bin/$mingw-clang.exe" -c ld-dll.c -o ld-obj.o
+            if ($LASTEXITCODE -ne 0) { "launcher check failed: compile for the ld alias of $mingw"; exit 1 }
+            & "./bin/$mingw-ld.exe" -shared ld-obj.o -o ld-shared.dll
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path ld-shared.dll)) { "launcher check failed: ld alias for $mingw"; exit 1 }
+            $dll = & ./clang/bin/llvm-readobj.exe --file-headers ld-shared.dll | Out-String
+            $format = $machines[$mingw]
+            if ($LASTEXITCODE -ne 0 -or $dll -notmatch "Format: $format" -or $dll -notmatch "IMAGE_FILE_DLL") { "launcher check failed: the ld alias of $mingw makes no $format DLL"; exit 1 }
+          }
           # real work through the binutils aliases
           & ./bin/$t-clang.exe -c obj.c -o obj.o
           if ($LASTEXITCODE -ne 0) { "launcher check failed: compile obj.c"; exit 1 }
