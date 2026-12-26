@@ -678,6 +678,33 @@ jobs:
           "C++ smoke OK"
           exit 0
 
+      # rustc and the cc crate on a host of Windows give the driver the target
+      # as rustc spells it, x86_64-pc-windows-gnu: the configuration of the
+      # toolchain has to stand under that name too
+      - name: Native C, C++ and DLL under the name of rustc
+        shell: pwsh
+        run: |
+          $t = "${{ needs.setup.outputs.clang-host }}"
+          $rust = $t -replace '-w64-mingw32$', '-pc-windows-gnu'
+          & ./bin/$t-clang.exe "--target=$rust" smoke.c -o smoke-rust.exe 2>&1 | ForEach-Object { "$_" }
+          "clang exit: $LASTEXITCODE"
+          if (-not (Test-Path smoke-rust.exe)) { "no smoke-rust.exe"; exit 1 }
+          & ./smoke-rust.exe
+          "smoke exit: $LASTEXITCODE"
+          if ($LASTEXITCODE -ne 42) { "smoke-rust.exe returned $LASTEXITCODE, want 42"; exit 1 }
+          & ./bin/$t-clang++.exe "--target=$rust" -pthread smoke.cc -o smokepp-rust.exe 2>&1 | ForEach-Object { "$_" }
+          "clang++ exit: $LASTEXITCODE"
+          if (-not (Test-Path smokepp-rust.exe)) { "no smokepp-rust.exe"; exit 1 }
+          & ./smokepp-rust.exe
+          "smokepp exit: $LASTEXITCODE"
+          if ($LASTEXITCODE -ne 0) { "smokepp-rust.exe returned $LASTEXITCODE"; exit 1 }
+          Set-Content -Path lib.c -Value '__declspec(dllexport) int f(void){return 3;}'
+          & ./bin/$t-clang.exe "--target=$rust" -shared lib.c -o smokelib.dll 2>&1 | ForEach-Object { "$_" }
+          "shared link exit: $LASTEXITCODE"
+          if (-not (Test-Path smokelib.dll)) { "no smokelib.dll"; exit 1 }
+          "C, C++ and DLL under the name of rustc OK"
+          exit 0
+
       - name: Cross out to linux-musl (canadian check)
         shell: pwsh
         run: |
