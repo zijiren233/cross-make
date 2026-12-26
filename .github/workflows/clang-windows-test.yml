@@ -103,7 +103,7 @@ jobs:
         timeout-minutes: 10
         uses: actions/download-artifact@v7
         with:
-          name: ${{ inputs.target }}-${{ inputs.platform }}
+          name: clang-${{ inputs.platform }}
           run-id: ${{ inputs.debug-run-id != '' && inputs.debug-run-id || github.run_id }}
           github-token: ${{ github.token }}
 
@@ -113,7 +113,7 @@ jobs:
         if: inputs.debug-run-id != '' && (startsWith(github.ref, 'refs/tags/') || inputs.tag != '')
         uses: actions/upload-artifact@v6
         with:
-          name: ${{ inputs.target }}-${{ inputs.platform }}
+          name: clang-${{ inputs.platform }}
           path: ${{ env.WINDOWS_ARCHIVE }}
           if-no-files-found: error
 
