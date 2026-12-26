@@ -711,13 +711,31 @@ install-mingw_%: | obj_sysroot/%/.lc_mingw_headers obj_mingw_crt/%/.lc_built obj
 # clang itself for the exact name it will search for. <CFGDIR> expands to the
 # directory holding the .cfg, keeping the sysroot next to the install and the
 # toolchain relocatable; this replaces the DEFAULT_SYSROOT patch.
+#
+# rustc and the cc crate on a host of Windows name the mingw targets
+# x86_64-pc-windows-gnu, a spelling the driver keeps as it is: given on the
+# command line it wins over the one of the wrapper, and no file above matches.
+# The mingw targets get their configuration under that name too. The driver
+# derives the directory of the runtime libraries and the path of the builtins
+# from the triple as it is spelled, so the configuration names the directory
+# of the libraries behind a -L, and the builtins are there under that name.
 install-configs_%: $(DESTDIR)$(OUTPUT)/clang/bin/clang
 	triple=$$($(DESTDIR)$(OUTPUT)/clang/bin/clang --target=$* -print-target-triple); \
 	extra="$(TARGET_CONFIG_$*)"; \
 	case "$*" in *-w64-mingw32) extra="$$extra -stdlib=libc++ -isystem<CFGDIR>/../include/$$triple/c++/v1 -isystem<CFGDIR>/../include/c++/v1";; esac; \
 	echo "--target=$* --sysroot=<CFGDIR>/../../$* $$extra" > $(DESTDIR)$(OUTPUT)/clang/bin/$$triple-clang.cfg; \
 	echo "--target=$* --sysroot=<CFGDIR>/../../$* $$extra" > $(DESTDIR)$(OUTPUT)/clang/bin/$$triple-clang++.cfg; \
-	echo "--target=$* --sysroot=<CFGDIR>/../../$* $$extra" > $(DESTDIR)$(OUTPUT)/clang/bin/$$triple-clang-cpp.cfg
+	echo "--target=$* --sysroot=<CFGDIR>/../../$* $$extra" > $(DESTDIR)$(OUTPUT)/clang/bin/$$triple-clang-cpp.cfg; \
+	case "$*" in *-w64-mingw32) \
+		rust=$$($(DESTDIR)$(OUTPUT)/clang/bin/clang --target=$$(echo "$*" | sed 's/-w64-mingw32$$/-pc-windows-gnu/') -print-target-triple); \
+		for mode in clang clang++ clang-cpp; do \
+			echo "--target=$* --sysroot=<CFGDIR>/../../$* $$extra -L<CFGDIR>/../lib/$$triple" > $(DESTDIR)$(OUTPUT)/clang/bin/$$rust-$$mode.cfg; \
+		done; \
+		for builtins in $(DESTDIR)$(OUTPUT)/clang/lib/clang/*/lib/$$triple; do \
+			[ -d "$$builtins" ] || continue; \
+			mkdir -p "$${builtins%$$triple}$$rust" && cp "$$builtins"/* "$${builtins%$$triple}$$rust/" || exit 1; \
+		done;; \
+	esac
 
 install-symlinks_%: | $(DESTDIR)$(OUTPUT)/bin/
 	cd $(DESTDIR)$(OUTPUT)/bin && ln -sf ../clang/bin/clang $*-clang
