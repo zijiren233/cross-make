@@ -1154,34 +1154,52 @@ function BuildClang() {
         rm -f mingw-smoke.c mingw-smoke.exe
         return 1
       fi
+      rm -f mingw-smoke.exe
+      # rustc and the cc crate on a host of Windows give the driver the target
+      # as rustc spells it, <arch>-pc-windows-gnu: the configuration of the
+      # toolchain has to stand under that name too, or the headers and the
+      # runtime libraries of C++ are not found
+      if ! "${DIST_NAME}/bin/${tgt}-clang" "--target=${tgt%%-w64-mingw32}-pc-windows-gnu" mingw-smoke.c -o mingw-smoke.exe || ! file mingw-smoke.exe | grep -q "PE.*Windows"; then
+        echo "mingw smoke error under the name of rustc: ${tgt}"
+        rm -f mingw-smoke.c mingw-smoke.exe
+        return 1
+      fi
       rm -f mingw-smoke.c mingw-smoke.exe
     done
+    # The ld alias names the COFF emulation to lld, which links ELF without
+    printf '__declspec(dllexport) int f(void){return 3;}\n__declspec(dllexport) int __stdcall DllMainCRTStartup(void *a, unsigned b, void *c) { (void)a; (void)b; (void)c; return 1; }\n' >mingw-ld.c
+    for tgt in i586-w64-mingw32 i686-w64-mingw32 x86_64-w64-mingw32 aarch64-w64-mingw32; do
+      if ! "${DIST_NAME}/bin/${tgt}-clang" -c mingw-ld.c -o mingw-ld.o || ! "${DIST_NAME}/bin/${tgt}-ld" -shared mingw-ld.o -o mingw-ld.dll || ! file mingw-ld.dll | grep -q "PE.*Windows"; then
+        echo "mingw ld alias error: ${tgt}"
+        rm -f mingw-ld.c mingw-ld.o mingw-ld.dll
+        return 1
+      fi
+      rm -f mingw-ld.o mingw-ld.dll
+    done
+    rm -f mingw-ld.c
     echo "mingw PE link smoke OK"
     # mingw C++ smoke: libc++/libc++abi/libunwind link a full program; the
     # mingw runtimes are built static-only, so the output must not import
-    # any of our runtime DLLs (they would not ship next to user binaries)
+    # any of our runtime DLLs (they would not ship next to user binaries).
+    # Every mingw target, by the name of the wrapper and under the name rustc
+    # spells it
     printf '#include <iostream>\n#include <thread>\nint main(){std::thread t([]{});t.join();std::cout<<"ok"<<std::endl;}\n' >mingw-smoke.cc
-    if ! "${DIST_NAME}/bin/x86_64-w64-mingw32-clang++" -pthread mingw-smoke.cc -o mingw-smoke.exe || ! file mingw-smoke.exe | grep -q "PE.*Windows"; then
-      echo "mingw C++ smoke error"
-      rm -f mingw-smoke.cc mingw-smoke.exe
-      return 1
-    fi
-    if grep -qa 'libc++.dll\|libunwind.dll' mingw-smoke.exe; then
-      echo "mingw C++ smoke error: output imports libc++/libunwind DLLs"
-      rm -f mingw-smoke.cc mingw-smoke.exe
-      return 1
-    fi
-    rm -f mingw-smoke.exe
-    # rustc and the cc crate on a host of Windows give the driver the target
-    # as x86_64-pc-windows-gnu: the configuration of the toolchain has to stand
-    # under that name as well, or the headers and the runtime libraries of C++
-    # are not found
-    if ! "${DIST_NAME}/bin/x86_64-w64-mingw32-clang++" --target=x86_64-pc-windows-gnu -pthread mingw-smoke.cc -o mingw-smoke.exe || ! file mingw-smoke.exe | grep -q "PE.*Windows"; then
-      echo "mingw C++ smoke error under the name of rustc: x86_64-pc-windows-gnu"
-      rm -f mingw-smoke.cc mingw-smoke.exe
-      return 1
-    fi
-    rm -f mingw-smoke.cc mingw-smoke.exe
+    for tgt in i586-w64-mingw32 i686-w64-mingw32 x86_64-w64-mingw32 aarch64-w64-mingw32; do
+      for name in "${tgt}" "${tgt%%-w64-mingw32}-pc-windows-gnu"; do
+        if ! "${DIST_NAME}/bin/${tgt}-clang++" --target=${name} -pthread mingw-smoke.cc -o mingw-smoke.exe || ! file mingw-smoke.exe | grep -q "PE.*Windows"; then
+          echo "mingw C++ smoke error: ${tgt} as ${name}"
+          rm -f mingw-smoke.cc mingw-smoke.exe
+          return 1
+        fi
+        if grep -qa 'libc++.dll\|libunwind.dll' mingw-smoke.exe; then
+          echo "mingw C++ smoke error: ${tgt} as ${name} imports libc++/libunwind DLLs"
+          rm -f mingw-smoke.cc mingw-smoke.exe
+          return 1
+        fi
+        rm -f mingw-smoke.exe
+      done
+    done
+    rm -f mingw-smoke.cc
     echo "mingw C++ smoke OK"
   else
     local EXIT_CODE=$?

@@ -24,6 +24,11 @@
  * prefix the tools fall back to the host default, so the argument is
  * essential, and a later --target or -m from the user still wins.
  *
+ * ld.lld links ELF unless its first arguments name a COFF emulation, so the
+ * ld alias of the mingw targets gives it "-m <emulation>" (llvm-mingw's
+ * wrappers/ld-wrapper.sh). On unix hosts, where the aliases are symlinks,
+ * that alias is extra/ld-wrapper.sh instead.
+ *
  * The alias parsing is shared with a unix build of this file, which execs
  * the real tool instead of spawning it. Use that build to exercise the
  * aliases on a unix host: compile it and copy it over the symlinks of a
@@ -45,7 +50,8 @@ enum target {
 	T_NONE,    /* nothing: the tool is target-agnostic */
 	T_TRIPLE,  /* --target=<triple>, the compiler driver modes */
 	T_RC,      /* --target=<triple>, but only for the architectures llvm-rc handles */
-	T_MACHINE  /* -m<emulation>, llvm-dlltool */
+	T_MACHINE, /* -m<emulation>, llvm-dlltool */
+	T_COFF_LD  /* -m <emulation>, ld.lld for the mingw targets */
 };
 
 /* Aliases that do not map to llvm-<alias>. */
@@ -62,7 +68,7 @@ static const struct mode {
 	{ "c++", "clang++", T_TRIPLE },
 	{ "clang-cpp", "clang-cpp", T_TRIPLE },
 	{ "cpp", "clang-cpp", T_TRIPLE },
-	{ "ld", "ld.lld", T_NONE },
+	{ "ld", "ld.lld", T_COFF_LD },
 	{ "windres", "llvm-windres", T_RC },
 	{ "dlltool", "llvm-dlltool", T_MACHINE },
 	{ NULL, NULL, T_NONE }
@@ -98,6 +104,15 @@ static enum arch arch_of(const char *triple, size_t len)
 	return A_OTHER;
 }
 
+/* Whether a triple names a target of Windows: the mingw ones, which link COFF */
+static int is_mingw(const char *triple, size_t len)
+{
+	for (size_t i = 0; i + 6 <= len; i++)
+		if (!memcmp(triple + i, "-mingw", 6))
+			return 1;
+	return 0;
+}
+
 struct alias {
 	char tool[64]; /* executable to start in TOOL_DIR */
 	char arg[96];  /* what to tell it about the target, empty for nothing */
@@ -123,6 +138,10 @@ static int alias_resolve(const char *name, struct alias *alias)
 	static const char *const emulation[] = {
 		[A_OTHER] = NULL, [A_X86] = "i386", [A_X86_64] = "i386:x86-64",
 		[A_ARM] = "arm", [A_AARCH64] = "arm64", [A_MIPSEL] = "r4000"
+	};
+	static const char *const ld_emulation[] = {
+		[A_OTHER] = NULL, [A_X86] = "i386pe", [A_X86_64] = "i386pep",
+		[A_ARM] = "thumb2pe", [A_AARCH64] = "arm64pe", [A_MIPSEL] = NULL
 	};
 
 	if (len >= sizeof(cpp_suffix) - 1 &&
@@ -154,6 +173,11 @@ static int alias_resolve(const char *name, struct alias *alias)
 		case T_MACHINE:
 			if (emulation[arch])
 				snprintf(alias->arg, sizeof(alias->arg), "-m%s", emulation[arch]);
+			break;
+		case T_COFF_LD:
+			/* a space: lld takes the emulation as the argument after -m */
+			if (is_mingw(name, triple_len) && ld_emulation[arch])
+				snprintf(alias->arg, sizeof(alias->arg), "-m %s", ld_emulation[arch]);
 			break;
 		case T_NONE:
 			break;
@@ -352,8 +376,16 @@ int main(int argc, char **argv)
 
 	i = 0;
 	args[i++] = real;
-	if (alias.arg[0])
+	if (alias.arg[0]) {
+		/* an argument with a space in it is two, as on the command line */
+		char *split = strchr(alias.arg, ' ');
+
+		if (split)
+			*split = '\0';
 		args[i++] = alias.arg;
+		if (split)
+			args[i++] = split + 1;
+	}
 	for (a = 1; a < argc; a++)
 		args[i++] = argv[a];
 	args[i] = NULL;
