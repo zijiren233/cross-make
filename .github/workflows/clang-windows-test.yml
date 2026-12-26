@@ -1,0 +1,437 @@
+name: Test the clang toolchain for hosts of Windows
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: "Package that is tested: windows-x86_64 or windows-arm64"
+        required: true
+        type: string
+      tag:
+        description: "Release tag the artifact is staged for when it comes from another run (optional)"
+        required: false
+        type: string
+        default: ""
+      debug-run-id:
+        description: "Run of single-target.yml whose artifact is tested instead of the one of the calling run"
+        required: false
+        type: string
+        default: ""
+      clang-host:
+        description: "Triple of the host the package runs on"
+        required: true
+        type: string
+      test-runner:
+        description: "Runner the package runs on"
+        required: true
+        type: string
+      build-result:
+        description: "Result of the build job of the caller: success, failure or cancelled"
+        required: false
+        type: string
+        default: ""
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "Package that is tested"
+        required: true
+        type: choice
+        options:
+          - windows-x86_64
+          - windows-arm64
+      debug-run-id:
+        description: "Run of single-target.yml that built the artifact"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  # A run started by hand names no host and no runner: they follow from the
+  # platform. A calling run gives both, and this job does not run.
+  setup:
+    name: Set up the test
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-slim
+    outputs:
+      clang-host: ${{ steps.config.outputs.clang-host }}
+      test-runner: ${{ steps.config.outputs.test-runner }}
+    steps:
+      - name: Determine the host and the runner
+        id: config
+        run: |
+          case "${{ inputs.platform }}" in
+            windows-x86_64)
+              echo "clang-host=x86_64-w64-mingw32" >> $GITHUB_OUTPUT
+              echo "test-runner=windows-latest" >> $GITHUB_OUTPUT
+              ;;
+            windows-arm64)
+              echo "clang-host=aarch64-w64-mingw32" >> $GITHUB_OUTPUT
+              echo "test-runner=windows-11-arm" >> $GITHUB_OUTPUT
+              ;;
+          esac
+
+  # The cross-compiled toolchain, run natively: the launchers of bin/, C,
+  # C++ with threads, OpenMP, a DLL, the other names of the mingw targets,
+  # and a link out to the musl targets
+  windows-test:
+    name: Windows test (${{ needs.setup.outputs.test-runner || inputs.test-runner }})
+    needs: setup
+    # the artifact of the calling run, or the one of the run that is named
+    if: inputs.build-result == 'success' || inputs.debug-run-id != ''
+    runs-on: ${{ needs.setup.outputs.test-runner || inputs.test-runner }}
+    permissions:
+      actions: read
+    env:
+      WINDOWS_ARCHIVE: ${{ inputs.platform == 'windows-arm64' && 'clang-win-aarch64.zip' || 'clang-win-x86_64.zip' }}
+    steps:
+      - name: Verify source of reused release artifact
+        if: inputs.debug-run-id != '' && (startsWith(github.ref, 'refs/tags/') || inputs.tag != '')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.debug-run-id }}
+        run: |
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]] || exit 1
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" |
+            jq -e --arg repo "$GITHUB_REPOSITORY" '
+              .head_repository.full_name == $repo and .event == "workflow_dispatch" and
+              .path == ".github/workflows/single-target.yml"'
+
+      - name: Download toolchain
+        timeout-minutes: 10
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ inputs.target }}-${{ inputs.platform }}
+          run-id: ${{ inputs.debug-run-id != '' && inputs.debug-run-id || github.run_id }}
+          github-token: ${{ github.token }}
+
+      # The release workflow downloads from this run. Preserve the original
+      # zip before executing anything from the selected artifact.
+      - name: Stage reused toolchain for release
+        if: inputs.debug-run-id != '' && (startsWith(github.ref, 'refs/tags/') || inputs.tag != '')
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ inputs.target }}-${{ inputs.platform }}
+          path: ${{ env.WINDOWS_ARCHIVE }}
+          if-no-files-found: error
+
+      - name: Extract
+        shell: pwsh
+        run: |
+          tar -xf $env:WINDOWS_ARCHIVE
+
+      - name: clang --version
+        shell: pwsh
+        run: ./clang/bin/clang.exe --version
+
+      # Discriminates binary-level, cfg-level and driver-init failures of the
+      # bin/ launchers before the real smoke steps run. Informational only.
+      - name: Wrapper diagnostics
+        shell: pwsh
+        run: |
+          $w = "./bin/${{ needs.setup.outputs.clang-host || inputs.clang-host }}-clang.exe"
+          "bin entries: $((Get-ChildItem bin).Count)"
+          "largest file in bin/: $((Get-ChildItem bin | Measure-Object Length -Maximum).Maximum) bytes; clang.exe: $((Get-Item ./clang/bin/clang.exe).Length) bytes"
+          Get-ChildItem clang/bin -Filter "*-clang.cfg" | Select-Object -First 4 | ForEach-Object { "--- $($_.Name)"; Get-Content $_.FullName }
+          & $w --version 2>&1 | ForEach-Object { "$_" }
+          "wrapper --version exit: $LASTEXITCODE"
+          & $w --no-default-config --version 2>&1 | ForEach-Object { "$_" }
+          "wrapper --no-default-config --version exit: $LASTEXITCODE"
+          & ./bin/ld.lld.exe --version 2>&1 | ForEach-Object { "$_" }
+          "bin/ld.lld exit: $LASTEXITCODE"
+          Set-Content -Path diag.c -Value 'int main(void){return 0;}'
+          & $w -v -c diag.c -o diag.o 2>&1 | ForEach-Object { "$_" }
+          "wrapper -c exit: $LASTEXITCODE"
+          & $w --no-default-config -v -c diag.c -o diag-nocfg.o 2>&1 | ForEach-Object { "$_" }
+          "wrapper --no-default-config -c exit: $LASTEXITCODE"
+          # full wrapper link + PE inspection + isolated run (Start-Process
+          # keeps the runner's exit-code propagation out of the measurement)
+          & $w diag.c -o diag.exe 2>&1 | ForEach-Object { "$_" }
+          "wrapper link exit: $LASTEXITCODE"
+          if (Test-Path diag.exe) {
+            "diag.exe size: $((Get-Item diag.exe).Length)"
+            & ./clang/bin/llvm-readobj.exe --file-headers diag.exe 2>&1 | ForEach-Object { "$_" } | Select-Object -First 30
+            $p = Start-Process -FilePath (Resolve-Path diag.exe) -NoNewWindow -Wait -PassThru
+            "diag.exe Start-Process exit code: $($p.ExitCode)"
+          } else {
+            "diag.exe was not produced"
+          }
+          exit 0
+
+      # bin/ holds small launchers that hand over to clang/bin (a full copy
+      # per alias made the zip several GB). These checks cover what a copy
+      # would not: the alias-to-tool mapping, verbatim argument forwarding and
+      # exit code propagation.
+      - name: Launcher checks
+        shell: pwsh
+        run: |
+          $t = "${{ needs.setup.outputs.clang-host || inputs.clang-host }}"
+          Set-Content -Path c-only.c -Value 'int main(void){void *p = 0; int *q = p; return q != 0;}'
+          Set-Content -Path cxx-only.cc -Value 'template<typename T> T f(T a){return a;} int main(){return f(0);}'
+          Set-Content -Path fail.c -Value 'int main(void){return nope;}'
+          Set-Content -Path obj.c -Value 'int f(void){return 1;}'
+          Set-Content -Path args.rsp -Value '-c obj.c -o rsp.o'
+          # C-only code must not reach a C++ driver and C++-only code must
+          # not reach a C driver; every other alias must start its tool
+          $plan = @(
+            'cc -c c-only.c -o cc.o',
+            'gcc -c c-only.c -o gcc.o',
+            'clang -c c-only.c -o clang.o',
+            'c++ -c cxx-only.cc -o cxx.o',
+            'g++ -c cxx-only.cc -o gpp.o',
+            'clang++ -c cxx-only.cc -o clangxx.o',
+            'cpp c-only.c -o cpp.i',
+            'ld --version',
+            'ar --version',
+            'llvm-ar --version',
+            'ranlib --version',
+            'llvm-ranlib --version',
+            'nm --version',
+            'objcopy --version',
+            'objdump --version',
+            'size --version',
+            'strip --version',
+            'readobj --version',
+            'strings --version',
+            'ml --version',
+            'symbolizer --version',
+            'windres --version'
+          )
+          foreach ($line in $plan) {
+            $parts = $line -split ' '
+            $alias = "$t-" + $parts[0] + ".exe"
+            $rest = $parts[1..($parts.Length - 1)]
+            & "./bin/$alias" @rest | Out-Null
+            if ($LASTEXITCODE -ne 0) { "launcher check failed: $line (exit $LASTEXITCODE)"; exit 1 }
+          }
+          if (-not (Select-String -Path cpp.i -Pattern 'int main' -Quiet)) { throw "cpp produced no preprocessed source" }
+          foreach ($tool in 'lld-link', 'llvm-ar', 'llvm-ranlib') {
+            & "./bin/$tool.exe" --version | Out-Null
+            if ($LASTEXITCODE -ne 0) { "launcher check failed: bin/$tool.exe (exit $LASTEXITCODE)"; exit 1 }
+          }
+          # llvm-rc and llvm-dlltool take no --version. dlltool picks its
+          # machine from its own program name and falls back to a default
+          # without one, so import libraries for several machines prove the
+          # launcher hands the target over
+          Set-Content -Path plain.rc -Value 'STRINGTABLE { 1 "hello" }'
+          & ./bin/$t-rc.exe /fo rc.res plain.rc
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path rc.res)) { "launcher check failed: rc"; exit 1 }
+          Set-Content -Path smoke.def -Value "LIBRARY smoke`nEXPORTS f"
+          $machines = [ordered]@{ 'i686-w64-mingw32' = 'COFF-i386'; 'x86_64-w64-mingw32' = 'COFF-x86-64'; 'aarch64-w64-mingw32' = 'COFF-ARM64' }
+          foreach ($mingw in $machines.Keys) {
+            Remove-Item libsmoke.a -ErrorAction SilentlyContinue
+            & "./bin/$mingw-dlltool.exe" -d smoke.def -D smoke.dll -l libsmoke.a
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path libsmoke.a)) { "launcher check failed: dlltool for $mingw"; exit 1 }
+            $lib = & "./bin/$mingw-readobj.exe" --file-headers libsmoke.a | Out-String
+            $format = $machines[$mingw]
+            if ($LASTEXITCODE -ne 0 -or $lib -notmatch "Format: $format") { "launcher check failed: $mingw import library is not $format"; exit 1 }
+          }
+          # the ld alias names the COFF emulation to lld, which links ELF without
+          Set-Content -Path ld-dll.c -Value '__declspec(dllexport) int f(void){return 3;}', '__declspec(dllexport) int __stdcall DllMainCRTStartup(void *a, unsigned b, void *c) { return 1; }'
+          foreach ($mingw in $machines.Keys) {
+            & "./bin/$mingw-clang.exe" -c ld-dll.c -o ld-obj.o
+            if ($LASTEXITCODE -ne 0) { "launcher check failed: compile for the ld alias of $mingw"; exit 1 }
+            & "./bin/$mingw-ld.exe" -shared ld-obj.o -o ld-shared.dll
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path ld-shared.dll)) { "launcher check failed: ld alias for $mingw"; exit 1 }
+            $dll = & ./clang/bin/llvm-readobj.exe --file-headers ld-shared.dll | Out-String
+            $format = $machines[$mingw]
+            if ($LASTEXITCODE -ne 0 -or $dll -notmatch "Format: $format" -or $dll -notmatch "IMAGE_FILE_DLL") { "launcher check failed: the ld alias of $mingw makes no $format DLL"; exit 1 }
+          }
+          # real work through the binutils aliases
+          & ./bin/$t-clang.exe -c obj.c -o obj.o
+          if ($LASTEXITCODE -ne 0) { "launcher check failed: compile obj.c"; exit 1 }
+          & ./bin/$t-ar.exe rcs libobj.a obj.o
+          if ($LASTEXITCODE -ne 0) { throw "ar failed" }
+          & ./bin/$t-ranlib.exe libobj.a
+          if ($LASTEXITCODE -ne 0) { throw "ranlib failed" }
+          $syms = & ./bin/$t-nm.exe libobj.a
+          if ($LASTEXITCODE -ne 0 -or -not ($syms -match ' f$')) { "launcher check failed: nm through the launcher"; exit 1 }
+          # the archiver and the indexer of LLVM under the name of the target,
+          # the names CMake takes for a library built with interprocedural
+          # optimization: an archive of bitcode through them
+          & ./bin/$t-clang.exe -flto -c obj.c -o lto.o
+          if ($LASTEXITCODE -ne 0) { "launcher check failed: compile with -flto"; exit 1 }
+          & ./bin/$t-llvm-ar.exe qc liblto.a lto.o
+          if ($LASTEXITCODE -ne 0) { "launcher check failed: llvm-ar"; exit 1 }
+          & ./bin/$t-llvm-ranlib.exe liblto.a
+          if ($LASTEXITCODE -ne 0) { "launcher check failed: llvm-ranlib"; exit 1 }
+          $lto = & ./bin/$t-nm.exe liblto.a
+          if ($LASTEXITCODE -ne 0 -or -not ($lto -match ' f$')) { "launcher check failed: the archive of bitcode"; exit 1 }
+          & ./bin/$t-strip.exe -o stripped.o obj.o
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path stripped.o)) { throw "strip failed" }
+          & ./bin/$t-objdump.exe -d stripped.o | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "objdump failed" }
+          $hdr = & ./bin/$t-readobj.exe --file-headers obj.o | Out-String
+          if ($LASTEXITCODE -ne 0 -or $hdr -notmatch 'COFF') { "launcher check failed: readobj through the launcher"; exit 1 }
+          # exit code and diagnostics must survive the hand-over
+          $err = & ./bin/$t-gcc.exe -c fail.c -o fail.o 2>&1 | Out-String
+          if ($LASTEXITCODE -eq 0) { "launcher check failed: failing compile returned 0"; exit 1 }
+          if ($err -notmatch 'error:' -or $err -notmatch 'nope') { "launcher check failed: diagnostics lost through the launcher"; exit 1 }
+          # quoted arguments and a response file must arrive verbatim
+          Copy-Item obj.c 'spaced name.c'
+          & ./bin/$t-gcc.exe -c 'spaced name.c' -o 'spaced out.o'
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path 'spaced out.o')) { "launcher check failed: paths with spaces"; exit 1 }
+          & ./bin/$t-gcc.exe '@args.rsp'
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path rsp.o)) { "launcher check failed: response file"; exit 1 }
+          # the toolchain itself under a path with spaces
+          $spaced = Join-Path $env:RUNNER_TEMP 'tc space'
+          New-Item -ItemType Junction -Path $spaced -Target (Resolve-Path .).Path | Out-Null
+          & "$spaced/bin/$t-gcc.exe" -c c-only.c -o spaced-dir.o
+          if ($LASTEXITCODE -ne 0) { "launcher check failed: alias under a path with spaces"; exit 1 }
+          # a path outside ascii (a user name, an installed toolchain) and
+          # file names with spaces must survive the hand-over
+          $unicode = Join-Path $env:RUNNER_TEMP 'tc 中文'
+          New-Item -ItemType Junction -Path $unicode -Target (Resolve-Path .).Path | Out-Null
+          Copy-Item c-only.c '源文件 name.c'
+          & "$unicode/bin/$t-gcc.exe" -c '源文件 name.c' -o '输出 文件.o'
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path '输出 文件.o')) { "launcher check failed: alias or files under a non-ascii path"; exit 1 }
+          # CMake and Ninja reach tools through 8.3 names on some volumes.
+          # Exercise the short executable name when the volume provides one.
+          $aliasPath = "$spaced/bin/$t-gcc.exe"
+          $short = (New-Object -ComObject Scripting.FileSystemObject).GetFile($aliasPath).ShortPath
+          if ([IO.Path]::GetFileName($short) -ine "$t-gcc.exe") {
+            & $short -c c-only.c -o short.o
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path short.o)) { throw "short-name alias failed" }
+          }
+          "launcher checks OK"
+          exit 0
+
+      - name: Native PE build and run (host triple)
+        shell: pwsh
+        run: |
+          Set-Content -Path smoke.c -Value 'int main(void){return 42;}'
+          & ./bin/${{ needs.setup.outputs.clang-host || inputs.clang-host }}-clang.exe smoke.c -o smoke.exe 2>&1 | ForEach-Object { "$_" }
+          "wrapper exit: $LASTEXITCODE"
+          if (-not (Test-Path smoke.exe)) { "link failed: no smoke.exe"; exit 1 }
+          & ./smoke.exe
+          "smoke exit: $LASTEXITCODE"
+          if ($LASTEXITCODE -ne 42) { "smoke.exe returned $LASTEXITCODE, want 42"; exit 1 }
+          "PE smoke OK"
+          exit 0
+
+      - name: Native C++ (libc++/threads)
+        shell: pwsh
+        run: |
+          Set-Content -Path smoke.cc -Value "#include <iostream>`n#include <thread>`nint main(){std::thread t([]{});t.join();std::cout<<`"ok`"<<std::endl;}"
+          & ./bin/${{ needs.setup.outputs.clang-host || inputs.clang-host }}-clang++.exe -pthread smoke.cc -o smokepp.exe 2>&1 | ForEach-Object { "$_" }
+          "clang++ exit: $LASTEXITCODE"
+          if (-not (Test-Path smokepp.exe)) { "no smokepp.exe"; exit 1 }
+          & ./smokepp.exe
+          "smokepp exit: $LASTEXITCODE"
+          if ($LASTEXITCODE -ne 0) { "smokepp.exe returned $LASTEXITCODE"; exit 1 }
+          "C++ smoke OK"
+          exit 0
+
+      # The OpenMP runtime of the mingw targets is a DLL, the only form LLVM
+      # builds on Windows: a program finds it when it is beside the
+      # executable. A program of i686 runs on the system of x86_64 as well.
+      - name: Native OpenMP
+        shell: pwsh
+        run: |
+          $hostArch = "${{ needs.setup.outputs.clang-host || inputs.clang-host }}".Split('-')[0]
+          Set-Content -Path omp.c -Value '#include <omp.h>', '#include <stdio.h>', 'int main(void) {', '  int n = 0;', '  #pragma omp parallel', '  {', '    #pragma omp atomic', '    n++;', '  }', '  printf("%d %d\n", n, omp_get_max_threads());', '  return n == omp_get_max_threads() ? 0 : 1;', '}'
+          $runtimes = [ordered]@{ 'i686-w64-mingw32' = 'i686'; 'x86_64-w64-mingw32' = 'x86_64'; 'aarch64-w64-mingw32' = 'aarch64' }
+          foreach ($mingw in $runtimes.Keys) {
+            $arch = $runtimes[$mingw]
+            if (-not (Test-Path "$mingw/bin/libomp.dll")) { "no libomp.dll for $mingw"; exit 1 }
+            & ./bin/$mingw-clang.exe -fopenmp omp.c -o "smokeomp-$arch.exe" 2>&1 | ForEach-Object { "$_" }
+            "clang -fopenmp exit for ${mingw}: $LASTEXITCODE"
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path "smokeomp-$arch.exe")) { "no OpenMP program for $mingw"; exit 1 }
+            # a program of another architecture than the runner's is linked alone
+            if ($arch -ne $hostArch -and -not ($arch -eq 'i686' -and $hostArch -eq 'x86_64')) { continue }
+            Copy-Item "$mingw/bin/libomp.dll" ./libomp.dll -Force
+            & "./smokeomp-$arch.exe"
+            "smokeomp-$arch exit: $LASTEXITCODE"
+            if ($LASTEXITCODE -ne 0) { "the OpenMP program of $mingw returned $LASTEXITCODE"; exit 1 }
+          }
+          "OpenMP smoke OK"
+          exit 0
+
+      # rustc and the cc crate on a host of Windows give the driver the target
+      # as rustc spells it, x86_64-pc-windows-gnu; the toolchain files of vcpkg
+      # spell it x86_64-windows-gnu, without a vendor: the configuration of the
+      # toolchain has to stand under both names
+      - name: Native C, C++ and DLL under the other names of the target
+        shell: pwsh
+        run: |
+          $t = "${{ needs.setup.outputs.clang-host || inputs.clang-host }}"
+          $rust = $t -replace '-w64-mingw32$', '-pc-windows-gnu'
+          $vcpkg = $t -replace '-w64-mingw32$', '-windows-gnu'
+          & ./bin/$t-clang.exe "--target=$rust" smoke.c -o smoke-rust.exe 2>&1 | ForEach-Object { "$_" }
+          "clang exit: $LASTEXITCODE"
+          if (-not (Test-Path smoke-rust.exe)) { "no smoke-rust.exe"; exit 1 }
+          & ./smoke-rust.exe
+          "smoke exit: $LASTEXITCODE"
+          if ($LASTEXITCODE -ne 42) { "smoke-rust.exe returned $LASTEXITCODE, want 42"; exit 1 }
+          & ./bin/$t-clang++.exe "--target=$rust" -pthread smoke.cc -o smokepp-rust.exe 2>&1 | ForEach-Object { "$_" }
+          "clang++ exit: $LASTEXITCODE"
+          if (-not (Test-Path smokepp-rust.exe)) { "no smokepp-rust.exe"; exit 1 }
+          & ./smokepp-rust.exe
+          "smokepp exit: $LASTEXITCODE"
+          if ($LASTEXITCODE -ne 0) { "smokepp-rust.exe returned $LASTEXITCODE"; exit 1 }
+          & ./bin/$t-clang++.exe "--target=$vcpkg" -pthread smoke.cc -o smokepp-vcpkg.exe 2>&1 | ForEach-Object { "$_" }
+          "clang++ exit under the name of vcpkg: $LASTEXITCODE"
+          if (-not (Test-Path smokepp-vcpkg.exe)) { "no smokepp-vcpkg.exe"; exit 1 }
+          & ./smokepp-vcpkg.exe
+          "smokepp exit: $LASTEXITCODE"
+          if ($LASTEXITCODE -ne 0) { "smokepp-vcpkg.exe returned $LASTEXITCODE"; exit 1 }
+          Set-Content -Path lib.c -Value '__declspec(dllexport) int f(void){return 3;}'
+          & ./bin/$t-clang.exe "--target=$rust" -shared lib.c -o smokelib.dll 2>&1 | ForEach-Object { "$_" }
+          "shared link exit: $LASTEXITCODE"
+          if (-not (Test-Path smokelib.dll)) { "no smokelib.dll"; exit 1 }
+          & ./bin/$t-clang.exe "--target=$vcpkg" smoke.c -o smoke-vcpkg.exe 2>&1 | ForEach-Object { "$_" }
+          "clang exit under the name of vcpkg: $LASTEXITCODE"
+          if (-not (Test-Path smoke-vcpkg.exe)) { "no smoke-vcpkg.exe"; exit 1 }
+          & ./smoke-vcpkg.exe
+          "smoke exit: $LASTEXITCODE"
+          if ($LASTEXITCODE -ne 42) { "smoke-vcpkg.exe returned $LASTEXITCODE, want 42"; exit 1 }
+          "C, C++ and DLL under the other names of the target OK"
+          exit 0
+
+      - name: Cross out to linux-musl (canadian check)
+        shell: pwsh
+        run: |
+          Set-Content -Path hello.c -Value 'int main(void){return 0;}'
+          & ./bin/x86_64-linux-musl-clang.exe hello.c -o hello-musl 2>&1 | ForEach-Object { "$_" }
+          "musl wrapper exit: $LASTEXITCODE"
+          if (-not (Test-Path hello-musl)) { "no hello-musl"; exit 1 }
+          $fmt = & ./clang/bin/llvm-readobj.exe --file-headers hello-musl 2>&1 | Select-String 'Format:'
+          "musl format: $fmt"
+          if (-not ($fmt -match 'elf64')) { "musl output is not ELF64: $fmt"; exit 1 }
+          "musl cross OK"
+          exit 0
+
+      - name: Cross C++ out to linux-musl (libc++, link only)
+        shell: pwsh
+        run: |
+          Set-Content -Path hello.cc -Value "#include <iostream>`nint main(){std::cout<<`"ok`"<<std::endl;}"
+          & ./bin/x86_64-linux-musl-clang++.exe hello.cc -o hello-musl-cc 2>&1 | ForEach-Object { "$_" }
+          "musl clang++ exit: $LASTEXITCODE"
+          if (-not (Test-Path hello-musl-cc)) { "no hello-musl-cc"; exit 1 }
+          $fmt = & ./clang/bin/llvm-readobj.exe --file-headers hello-musl-cc 2>&1 | Select-String 'Format:'
+          "musl C++ format: $fmt"
+          if (-not ($fmt -match 'elf64')) { "musl C++ output is not ELF64: $fmt"; exit 1 }
+          "musl C++ cross OK"
+          exit 0
+
+      - name: windres resource smoke
+        shell: pwsh
+        run: |
+          Set-Content -Path smoke.rc -Value 'STRINGTABLE { 1 "hello" }'
+          & ./bin/${{ needs.setup.outputs.clang-host || inputs.clang-host }}-windres.exe smoke.rc smoke.res 2>&1 | ForEach-Object { "$_" }
+          "windres exit: $LASTEXITCODE"
+          if (-not (Test-Path smoke.res)) { "windres produced no .res"; exit 1 }
+          "windres smoke OK"
+          exit 0
+
+      - name: clang-cl compile smoke
+        shell: pwsh
+        run: |
+          & ./clang/bin/clang-cl.exe /nologo /c /Fo:cl-smoke.obj -- smoke.c 2>&1 | ForEach-Object { "$_" }
+          "clang-cl exit: $LASTEXITCODE"
+          if (-not (Test-Path cl-smoke.obj)) { "clang-cl compile failed"; exit 1 }
+          "clang-cl smoke OK"
+          exit 0
+
