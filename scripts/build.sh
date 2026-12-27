@@ -1113,14 +1113,15 @@ function BuildClang() {
     # first as its archiver and llvm-mt as its tool of manifests, the cc
     # crate looks for llvm-lib) and under the name of the target: readelf
     # and addr2line for the scripts of projects, clang-scan-deps for the
-    # modules of C++20 under CMake.
+    # modules of C++20 under CMake. The demangler is named cxxfilt under a
+    # target, as llvm-cxxfilt is spelled.
     for tool in llvm-lib llvm-mt llvm-readelf llvm-addr2line llvm-cxxfilt clang-scan-deps; do
       if [ ! -e "${DIST_NAME}/clang/bin/${tool}" ]; then
         echo "clang tools smoke: ${tool} missing from clang/bin"
         return 1
       fi
     done
-    for name in readelf addr2line c++filt clang-scan-deps; do
+    for name in readelf addr2line cxxfilt clang-scan-deps; do
       for tgt in x86_64-linux-musl x86_64-w64-mingw32; do
         if [ ! -e "${DIST_NAME}/bin/${tgt}-${name}" ]; then
           echo "clang tools smoke: ${tgt}-${name} missing from bin"
@@ -1130,10 +1131,10 @@ function BuildClang() {
     done
     "${DIST_NAME}/bin/x86_64-linux-musl-readelf" --version >/dev/null 2>&1 && \
       "${DIST_NAME}/bin/x86_64-w64-mingw32-addr2line" --version >/dev/null 2>&1 && \
-      "${DIST_NAME}/bin/x86_64-linux-musl-c++filt" </dev/null >/dev/null 2>&1 && \
+      "${DIST_NAME}/bin/x86_64-linux-musl-cxxfilt" </dev/null >/dev/null 2>&1 && \
       "${DIST_NAME}/clang/bin/clang-scan-deps" --version >/dev/null 2>&1 && \
       "${DIST_NAME}/clang/bin/llvm-mt" -help >/dev/null 2>&1 || {
-        echo "clang tools smoke: readelf, addr2line, c++filt, clang-scan-deps or llvm-mt do not run"
+        echo "clang tools smoke: readelf, addr2line, cxxfilt, clang-scan-deps or llvm-mt do not run"
         return 1
       }
     # the texts of the licenses travel with the binaries

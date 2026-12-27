@@ -200,7 +200,7 @@ jobs:
             'windres --version',
             'readelf --version',
             'addr2line --version',
-            'c++filt --version',
+            'cxxfilt --version',
             'clang-scan-deps --version'
           )
           foreach ($line in $plan) {
