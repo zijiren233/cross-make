@@ -1136,6 +1136,18 @@ function BuildClang() {
         echo "clang tools smoke: readelf, addr2line, c++filt, clang-scan-deps or llvm-mt do not run"
         return 1
       }
+    # the texts of the licenses travel with the binaries
+    for f in share/licenses/llvm/LICENSE.TXT share/licenses/clang/LICENSE.TXT share/licenses/lld/LICENSE.TXT \
+             share/licenses/libcxx/LICENSE.TXT share/licenses/libcxxabi/LICENSE.TXT share/licenses/libunwind/LICENSE.TXT \
+             share/licenses/compiler-rt/LICENSE.TXT share/licenses/openmp/LICENSE.TXT share/licenses/musl/COPYRIGHT \
+             share/licenses/zlib/LICENSE share/licenses/zstd/LICENSE share/licenses/zstd/COPYING \
+             share/licenses/libxml2/Copyright share/licenses/linux-headers/GPL-2.0 \
+             share/licenses/linux-headers/Linux-syscall-note; do
+      if [ ! -s "${DIST_NAME}/${f}" ]; then
+        echo "license texts smoke: ${f} missing or empty"
+        return 1
+      fi
+    done
     # MSVC-ABI smoke: link a real exe per msvc target against the build-time
     # xwin SDK so the resource-dir builtins and the CRT link set are exercised.
     # '--' stops clang-cl from parsing the leading-slash absolute path as an
@@ -1310,6 +1322,9 @@ function BuildClang() {
       "${WIN_DIST}/bin/${CANADIAN_HOST}-clang-scan-deps.exe" \
       "${WIN_DIST}/${CANADIAN_HOST}/include/omp.h" \
       "${WIN_DIST}/${CANADIAN_HOST}/lib/libomp.dll.a" \
+      "${WIN_DIST}/${CANADIAN_HOST}/bin/libomp.dll" \
+      "${WIN_DIST}/share/licenses/llvm/LICENSE.TXT" \
+      "${WIN_DIST}/share/licenses/musl/COPYRIGHT" \
       "${WIN_DIST}/${CANADIAN_HOST}/bin/libomp.dll" \
       "${WIN_DIST}/bin/x86_64-linux-musl-clang.exe" \
       "${WIN_DIST}/bin/x86_64-linux-musl-ar.exe" \

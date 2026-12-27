@@ -346,7 +346,7 @@ FULL_LLVM_CONFIG += $(foreach t,i586-w64-mingw32 i686-w64-mingw32 x86_64-w64-min
 
 all: llvm musl mingw
 
-install: install-llvm install-musl install-zlib install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks install-openmp
+install: install-llvm install-musl install-zlib install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks install-openmp install-licenses
 
 llvm: | obj_llvm/.lc_built_3
 musl: | $(foreach t,$(TARGETS),obj_musl/$(t)/.lc_built)
@@ -359,7 +359,7 @@ install-winbuiltins: $(foreach t,$(WIN_BUILTIN_TARGETS),install-winbuiltins_$(t)
 install-symlinks: $(foreach t,$(TARGETS) $(MINGW_TARGETS),install-symlinks_$(t))
 install-mingw: $(foreach t,$(MINGW_TARGETS),install-mingw_$(t))
 
-.PHONY: all llvm musl mingw install-llvm install-musl install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks install-openmp install-win clean
+.PHONY: all llvm musl mingw install-llvm install-musl install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks install-openmp install-licenses install-win clean
 
 src_llvm: | $(LLVM_SRCDIR)
 	ln -sf $(LLVM_SRCDIR) $@
@@ -582,7 +582,7 @@ obj_llvm_win/launcher.exe: $(WIN_LAUNCHER_SRC) | obj_llvm_win/ install-llvm inst
 # the same names install-symlinks_% gives every target on unix, plus windres
 WIN_ALIASES = clang clang++ gcc g++ cpp cc c++ ld windres llvm-ar llvm-ranlib $(foreach tool,$(TOOLS),$(subst llvm-,,$(tool)))
 WIN_OUTPUT_ABS = $(abspath $(WIN_OUTPUT))
-install-win: | obj_llvm_win/.lc_built obj_llvm_win/launcher.exe install-llvm install-musl install-zlib install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks install-openmp
+install-win: | obj_llvm_win/.lc_built obj_llvm_win/launcher.exe install-llvm install-musl install-zlib install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks install-openmp install-licenses
 	rm -rf $(if $(DESTDIR),$(DESTDIR)$(WIN_OUTPUT_ABS),$(WIN_OUTPUT_ABS))
 	mkdir -p $(if $(DESTDIR),$(DESTDIR)$(WIN_OUTPUT_ABS),$(WIN_OUTPUT_ABS))
 	cp -a $(DESTDIR)$(OUTPUT)/. $(if $(DESTDIR),$(DESTDIR)$(WIN_OUTPUT_ABS),$(WIN_OUTPUT_ABS))/
@@ -725,6 +725,41 @@ install-mingw_%: | obj_sysroot/%/.lc_mingw_headers obj_mingw_crt/%/.lc_built obj
 		mkdir -p "$(abspath $(DESTDIR)$(OUTPUT))/$*/share/doc/mingw-w64/$$(dirname "$$f")" && cp "$$f" "$(abspath $(DESTDIR)$(OUTPUT))/$*/share/doc/mingw-w64/$$f" || exit 1; \
 	done
 	test -d "$(abspath $(DESTDIR)$(OUTPUT))/$*/share/doc/mingw-w64"
+
+# ---- License texts ----
+# The package carries binaries and libraries of LLVM (the compilers, the
+# linker, libc++, libc++abi, libunwind, compiler-rt and the runtime of
+# OpenMP), of musl and of the kernel headers, and the tools of LLVM have
+# zlib, zstd and libxml2 linked in. Their licenses ask that the texts
+# travel with the binaries. The texts of mingw-w64 go with each target
+# (install-mingw_%); the rest are collected here, as llvm-mingw does
+# (copylicenses.py) and the NDK does with its NOTICE.
+# Every file is asked for by its name: a source that renames its license
+# file stops the install instead of shipping a package without it.
+LICENSE_FILES = \
+	llvm/LICENSE.TXT:src_llvm/LICENSE.TXT \
+	clang/LICENSE.TXT:src_llvm/clang/LICENSE.TXT \
+	lld/LICENSE.TXT:src_llvm/lld/LICENSE.TXT \
+	libcxx/LICENSE.TXT:src_llvm/libcxx/LICENSE.TXT \
+	libcxxabi/LICENSE.TXT:src_llvm/libcxxabi/LICENSE.TXT \
+	libunwind/LICENSE.TXT:src_llvm/libunwind/LICENSE.TXT \
+	compiler-rt/LICENSE.TXT:src_llvm/compiler-rt/LICENSE.TXT \
+	openmp/LICENSE.TXT:src_llvm/openmp/LICENSE.TXT \
+	musl/COPYRIGHT:src_musl/COPYRIGHT \
+	zlib/LICENSE:src_zlib/LICENSE \
+	zstd/LICENSE:src_zstd/LICENSE \
+	zstd/COPYING:src_zstd/COPYING \
+	libxml2/Copyright:src_libxml2/Copyright \
+	linux-headers/GPL-2.0:src_kernel_headers/LICENSES/preferred/GPL-2.0 \
+	linux-headers/Linux-syscall-note:src_kernel_headers/LICENSES/exceptions/Linux-syscall-note \
+	# end
+install-licenses: | src_llvm src_musl src_kernel_headers src_zlib src_zstd src_libxml2
+	@set -e; for pair in $(LICENSE_FILES); do \
+		name=$${pair%%:*} file=$${pair#*:}; \
+		[ -f "$$file" ] || { echo "license file missing: $$file" >&2; exit 1; }; \
+		mkdir -p "$(DESTDIR)$(OUTPUT)/share/licenses/$$(dirname "$$name")"; \
+		cp "$$file" "$(DESTDIR)$(OUTPUT)/share/licenses/$$name"; \
+	done
 
 # ---- OpenMP runtime for the mingw targets ----
 # Built as llvm-mingw builds it (build-openmp.sh): a runtimes build of openmp
