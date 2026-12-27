@@ -439,3 +439,31 @@ jobs:
           "clang-cl smoke OK"
           exit 0
 
+      # CMake takes the archiver of clang-cl from beside the compiler and
+      # names llvm-lib first. Without it the configure passes just the same
+      # and the library of a project is not made, so the cache and the
+      # library are looked at. Only a static library is built: it needs no
+      # SDK.
+      - name: clang-cl CMake smoke
+        shell: pwsh
+        run: |
+          $t = "${{ needs.setup.outputs.clang-host || inputs.clang-host }}"
+          $target = $t -replace '-w64-mingw32$', '-pc-windows-msvc'
+          New-Item -ItemType Directory -Path cmake-cl-smoke | Out-Null
+          Set-Content -Path cmake-cl-smoke/CMakeLists.txt -Value "cmake_minimum_required(VERSION 3.16)`nproject(greeting C)`nadd_library(greeting STATIC greeting.c)"
+          Set-Content -Path cmake-cl-smoke/greeting.c -Value 'int greeting(void){return 1;}'
+          $compiler = (Resolve-Path ./clang/bin/clang-cl.exe).Path
+          cmake -S cmake-cl-smoke -B cmake-cl-smoke/build -G Ninja -Wno-dev `
+            "-DCMAKE_SYSTEM_NAME=Windows" "-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY" `
+            "-DCMAKE_C_COMPILER=$compiler" "-DCMAKE_C_COMPILER_TARGET=$target" 2>&1 | ForEach-Object { "$_" }
+          if ($LASTEXITCODE -ne 0) { "clang-cl CMake smoke: the configure failed"; exit 1 }
+          $match = Select-String -Path cmake-cl-smoke/build/CMakeCache.txt -Pattern '^CMAKE_AR:FILEPATH=(.*)$' | Select-Object -First 1
+          $ar = $match.Matches[0].Groups[1].Value
+          "CMAKE_AR: $ar"
+          if ($ar -notmatch 'clang[\\/]bin[\\/]llvm-lib(\.exe)?$') { "clang-cl CMake smoke: CMake did not take llvm-lib as its archiver"; exit 1 }
+          cmake --build cmake-cl-smoke/build 2>&1 | ForEach-Object { "$_" }
+          if ($LASTEXITCODE -ne 0) { "clang-cl CMake smoke: the build failed"; exit 1 }
+          if (-not (Test-Path cmake-cl-smoke/build/greeting.lib)) { "clang-cl CMake smoke: no greeting.lib"; exit 1 }
+          "clang-cl CMake smoke OK"
+          exit 0
+

@@ -1174,6 +1174,37 @@ function BuildClang() {
       rm -f "${DIST_NAME}/clangcl-smoke.c" "${DIST_NAME}/clangcl-smoke.obj" "${DIST_NAME}/clangcl-smoke.exe"
     done
     echo "clang-cl link smoke OK"
+    # CMake with clang-cl: it takes the archiver and the tool of manifests
+    # from beside the compiler, llvm-lib and llvm-mt first. A project with a
+    # static library is configured and built through them against the SDK of
+    # the build time. The exit of the configure tells little: with no
+    # archiver beside the compiler CMake settles for a missing one without a
+    # word, so the cache and the library are looked at.
+    local DIST_ABS
+    DIST_ABS=$(cd "${DIST_NAME}" && pwd)
+    rm -rf "${DIST_NAME}/cmake-cl-smoke" && mkdir -p "${DIST_NAME}/cmake-cl-smoke/src"
+    printf 'cmake_minimum_required(VERSION 3.16)\nproject(greeting C)\nadd_library(greeting STATIC greeting.c)\n' >"${DIST_NAME}/cmake-cl-smoke/src/CMakeLists.txt"
+    printf 'int greeting(void){return 1;}\n' >"${DIST_NAME}/cmake-cl-smoke/src/greeting.c"
+    (cd "${DIST_NAME}/cmake-cl-smoke" && \
+      INCLUDE="${SPLAT}/crt/include;${SPLAT}/sdk/include/ucrt;${SPLAT}/sdk/include/um;${SPLAT}/sdk/include/shared" \
+      LIB="${SPLAT}/crt/lib/x86_64;${SPLAT}/sdk/lib/ucrt/x86_64;${SPLAT}/sdk/lib/um/x86_64" \
+      cmake -S src -B build -G Ninja -Wno-dev -DCMAKE_SYSTEM_NAME=Windows \
+        -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL \
+        -DCMAKE_C_COMPILER="${DIST_ABS}/clang/bin/clang-cl" \
+        -DCMAKE_C_COMPILER_TARGET=x86_64-pc-windows-msvc \
+        -DCMAKE_RC_COMPILER="${DIST_ABS}/clang/bin/llvm-rc" \
+        -DCMAKE_LINKER="${DIST_ABS}/clang/bin/lld-link" \
+        -DCMAKE_MT="${DIST_ABS}/clang/bin/llvm-mt" >cmake.log 2>&1 && \
+      ninja -C build >ninja.log 2>&1)
+    if ! grep -q "^CMAKE_AR:FILEPATH=${DIST_ABS}/clang/bin/llvm-lib$" "${DIST_NAME}/cmake-cl-smoke/build/CMakeCache.txt" 2>/dev/null || \
+       [ -z "$(find "${DIST_NAME}/cmake-cl-smoke/build" -name greeting.lib 2>/dev/null)" ]; then
+      echo "clang-cl cmake smoke: CMake did not take llvm-lib as its archiver, or the library was not made"
+      grep -m3 -E 'rror|not found' "${DIST_NAME}/cmake-cl-smoke/cmake.log" "${DIST_NAME}/cmake-cl-smoke/ninja.log" 2>/dev/null | cut -c1-200
+      rm -rf "${DIST_NAME}/cmake-cl-smoke"
+      return 1
+    fi
+    rm -rf "${DIST_NAME}/cmake-cl-smoke"
+    echo "clang-cl cmake smoke OK"
     TestCrossCC "${DIST_NAME}/bin/x86_64-linux-musl-clang"
     TestCrossCXX "${DIST_NAME}/bin/x86_64-linux-musl-clang++"
     # mingw (windows-gnu) smoke: the toolchain ships its own CRT, so these
