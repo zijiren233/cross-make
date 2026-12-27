@@ -1109,6 +1109,33 @@ function BuildClang() {
         echo "warning: ${tool} missing from clang/bin"
       fi
     done
+    # Tools the build systems look for beside clang-cl (CMake names llvm-lib
+    # first as its archiver and llvm-mt as its tool of manifests, the cc
+    # crate looks for llvm-lib) and under the name of the target: readelf
+    # and addr2line for the scripts of projects, clang-scan-deps for the
+    # modules of C++20 under CMake.
+    for tool in llvm-lib llvm-mt llvm-readelf llvm-addr2line llvm-cxxfilt clang-scan-deps; do
+      if [ ! -e "${DIST_NAME}/clang/bin/${tool}" ]; then
+        echo "clang tools smoke: ${tool} missing from clang/bin"
+        return 1
+      fi
+    done
+    for name in readelf addr2line c++filt clang-scan-deps; do
+      for tgt in x86_64-linux-musl x86_64-w64-mingw32; do
+        if [ ! -e "${DIST_NAME}/bin/${tgt}-${name}" ]; then
+          echo "clang tools smoke: ${tgt}-${name} missing from bin"
+          return 1
+        fi
+      done
+    done
+    "${DIST_NAME}/bin/x86_64-linux-musl-readelf" --version >/dev/null 2>&1 && \
+      "${DIST_NAME}/bin/x86_64-w64-mingw32-addr2line" --version >/dev/null 2>&1 && \
+      "${DIST_NAME}/bin/x86_64-linux-musl-c++filt" </dev/null >/dev/null 2>&1 && \
+      "${DIST_NAME}/clang/bin/clang-scan-deps" --version >/dev/null 2>&1 && \
+      "${DIST_NAME}/clang/bin/llvm-mt" -help >/dev/null 2>&1 || {
+        echo "clang tools smoke: readelf, addr2line, c++filt, clang-scan-deps or llvm-mt do not run"
+        return 1
+      }
     # MSVC-ABI smoke: link a real exe per msvc target against the build-time
     # xwin SDK so the resource-dir builtins and the CRT link set are exercised.
     # '--' stops clang-cl from parsing the leading-slash absolute path as an
@@ -1263,6 +1290,8 @@ function BuildClang() {
       "${WIN_DIST}/clang/bin/lld-link.exe" \
       "${WIN_DIST}/clang/bin/ld.lld.exe" \
       "${WIN_DIST}/clang/bin/llvm-windres.exe" \
+      "${WIN_DIST}/clang/bin/llvm-lib.exe" \
+      "${WIN_DIST}/clang/bin/clang-scan-deps.exe" \
       "${WIN_DIST}/bin/${CANADIAN_HOST}-clang.exe" \
       "${WIN_DIST}/bin/${CANADIAN_HOST}-gcc.exe" \
       "${WIN_DIST}/bin/${CANADIAN_HOST}-clang++.exe" \
@@ -1276,6 +1305,9 @@ function BuildClang() {
       "${WIN_DIST}/bin/${CANADIAN_HOST}-ar.exe" \
       "${WIN_DIST}/bin/${CANADIAN_HOST}-llvm-ar.exe" \
       "${WIN_DIST}/bin/${CANADIAN_HOST}-llvm-ranlib.exe" \
+      "${WIN_DIST}/bin/${CANADIAN_HOST}-readelf.exe" \
+      "${WIN_DIST}/bin/${CANADIAN_HOST}-addr2line.exe" \
+      "${WIN_DIST}/bin/${CANADIAN_HOST}-clang-scan-deps.exe" \
       "${WIN_DIST}/${CANADIAN_HOST}/include/omp.h" \
       "${WIN_DIST}/${CANADIAN_HOST}/lib/libomp.dll.a" \
       "${WIN_DIST}/${CANADIAN_HOST}/bin/libomp.dll" \

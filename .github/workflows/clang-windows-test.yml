@@ -197,7 +197,11 @@ jobs:
             'strings --version',
             'ml --version',
             'symbolizer --version',
-            'windres --version'
+            'windres --version',
+            'readelf --version',
+            'addr2line --version',
+            'c++filt --version',
+            'clang-scan-deps --version'
           )
           foreach ($line in $plan) {
             $parts = $line -split ' '

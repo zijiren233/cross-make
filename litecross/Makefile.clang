@@ -87,7 +87,23 @@ TOOLS = \
 	llvm-rc \
 	llvm-ml \
 	llvm-symbolizer \
+	llvm-readelf \
+	llvm-addr2line \
+	llvm-cxxfilt \
+	clang-scan-deps \
 	# end
+
+# Tools of the distribution that get no name under a target: the archiver
+# CMake and the cc crate look for beside clang-cl (llvm-mingw and the NDK
+# ship it), and the tool of manifests.
+TOOLS_WITHOUT_NAMES = \
+	llvm-lib \
+	llvm-mt \
+	# end
+
+# What the distribution installs: the compilers and the linker with what
+# they need, then the tools.
+DISTRIBUTION_COMPONENTS = clang clang-resource-headers lld LTO $(TOOLS) $(TOOLS_WITHOUT_NAMES)
 
 -include config.mak
 
@@ -242,7 +258,7 @@ LLVM_CORE_CONFIG = $(LLVM_CONFIG) \
 	-DCMAKE_BUILD_TYPE=Release \
 	-DCMAKE_INSTALL_DO_STRIP=1 \
 	-DCMAKE_INSTALL_PREFIX=/clang \
-	-DLLVM_DISTRIBUTION_COMPONENTS='clang;clang-resource-headers;lld;LTO;$(subst $(subst ,, ),;,$(TOOLS))' \
+	-DLLVM_DISTRIBUTION_COMPONENTS='$(subst $(subst ,, ),;,$(DISTRIBUTION_COMPONENTS))' \
 	-DLLVM_ENABLE_PROJECTS='clang;clang-tools-extra;lld' \
 	-DLLVM_ENABLE_PER_TARGET_RUNTIME_DIR=ON \
 	-DLLVM_INSTALL_TOOLCHAIN_ONLY=ON \
@@ -498,7 +514,11 @@ install-llvm: | obj_llvm/.lc_built_3
 # then cross-compiled with the installed <triple>-clang wrappers and linked
 # against the libc++/libunwind runtimes already built for that triple -- the
 # same bootstrap llvm-mingw uses for its Windows distributions. Host-side
-# zlib/zstd/libxml2 stay off, matching llvm-mingw's Windows builds.
+# zlib/zstd/libxml2 stay off, matching llvm-mingw's Windows builds. llvm-mt
+# is left out of the distribution there: it needs libxml2, and LLVM refuses
+# to generate for a component that has no install target. The definitions
+# after the core config win, as CMake keeps the last value of a name given
+# twice on the command line.
 CLANG_HOST_TRIPLE ?=
 CLANG_HOST_SYSPROC_x86_64 = AMD64
 CLANG_HOST_SYSPROC_aarch64 = ARM64
@@ -531,6 +551,7 @@ WIN_LLVM_CONFIG = $(LLVM_CORE_CONFIG) \
 	-DLLVM_ENABLE_ZLIB=OFF \
 	-DLLVM_ENABLE_ZSTD=OFF \
 	-DLLVM_ENABLE_LIBXML2=OFF \
+	-DLLVM_DISTRIBUTION_COMPONENTS='$(subst $(subst ,, ),;,$(filter-out llvm-mt,$(DISTRIBUTION_COMPONENTS)))' \
 	-DCMAKE_EXE_LINKER_FLAGS="-s" \
 	-DCMAKE_STRIP='$(CURDIR)/obj_llvm/bin/llvm-strip'
 
