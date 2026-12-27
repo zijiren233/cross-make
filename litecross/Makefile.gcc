@@ -1340,6 +1340,11 @@ endif
 
 install-gcc: | obj_gcc/.lc_built
 	cd obj_gcc && $(MAKE) $(MAKE_ARGS) $(COMMON_MAKE_ARGS) $(GCC_MAKE_ARGS) MAKE="$(MAKE) $(TOOLCHAIN_MAKE_ARGS)" DESTDIR=$(DESTDIR)$(OUTPUT) STRIP="$(STRIP_FOR_HOST)" install-strip
+	# The name of the C compiler that configure scripts and Makefiles look
+	# up as well, as the toolchains of upstream have it. A link that leads
+	# nowhere stops the install.
+	ln -sf $(TARGET)-gcc$(EXE_EXT) $(DESTDIR)$(OUTPUT)/bin/$(TARGET)-cc$(EXE_EXT) && \
+		test -e $(DESTDIR)$(OUTPUT)/bin/$(TARGET)-cc$(EXE_EXT)
 
 ifneq ($(MINGW_SRCDIR),)
 obj_mingw_headers/.lc_configured: | obj_mingw_headers src_mingw
