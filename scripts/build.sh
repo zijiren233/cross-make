@@ -42,8 +42,10 @@ function GetWinSDK() {
     esac
     if [ -n "${ASSET}" ]; then
       local URL="https://github.com/Jake-Shadle/xwin/releases/download/${XWIN_VER}"
-      curl -sSfL --retry 5 -o "${SDK_DIR}/dl/${ASSET}" "${URL}/${ASSET}"
-      curl -sSfL --retry 5 -o "${SDK_DIR}/dl/${ASSET}.sha256" "${URL}/${ASSET}.sha256"
+      # A release asset answers 403 now and then; --retry alone tries again
+      # after a timeout and after 408, 429 and 5xx only.
+      curl -sSfL --retry 5 --retry-all-errors -o "${SDK_DIR}/dl/${ASSET}" "${URL}/${ASSET}"
+      curl -sSfL --retry 5 --retry-all-errors -o "${SDK_DIR}/dl/${ASSET}.sha256" "${URL}/${ASSET}.sha256"
       local WANT GOT
       WANT="$(awk '{print $1}' "${SDK_DIR}/dl/${ASSET}.sha256")"
       GOT="$(Sha256File "${SDK_DIR}/dl/${ASSET}")"
