@@ -82,17 +82,23 @@ jobs:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
           RELEASE_NOTES: ${{ steps.release_notes.outputs.NOTES }}
         run: |
-          # the release of the version is the latest one; the others are parts of it
-          LATEST=()
-          [ "$RELEASE_TAG" = "${{ inputs.tag }}" ] || LATEST=(--latest=false)
+          # The release of a version is the latest one. The releases per host
+          # platform and system are parts of it, whatever run creates them: a
+          # part with the flag hides the version from whoever follows the link
+          # to the latest release.
+          if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+|-beta[0-9]+|-alpha[0-9]+)?$ ]]; then
+            LATEST=(--latest)
+          else
+            LATEST=(--latest=false)
+          fi
           if gh release view "$RELEASE_TAG" --repo ${{ github.repository }} &>/dev/null; then
             gh release edit "$RELEASE_TAG" --repo ${{ github.repository }} \
-              --notes "$RELEASE_NOTES" || true
+              --notes "$RELEASE_NOTES" "${LATEST[@]}" || true
           else
             gh release create "$RELEASE_TAG" --repo ${{ github.repository }} \
               --title "$RELEASE_TAG" \
               --notes "$RELEASE_NOTES" \
-              ${LATEST[@]+"${LATEST[@]}"} || true
+              "${LATEST[@]}" || true
           fi
 
       - name: Upload to release
