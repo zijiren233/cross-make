@@ -105,6 +105,14 @@ TOOLS_WITHOUT_NAMES = \
 # they need, then the tools.
 DISTRIBUTION_COMPONENTS = clang clang-resource-headers lld LTO $(TOOLS) $(TOOLS_WITHOUT_NAMES)
 
+# LLVM gives a tool an install target only when it counts as a tool of the
+# toolchain, as the toolchain alone is installed. Its own list has the bare
+# names of binutils (readelf, addr2line) and not llvm-readelf and
+# llvm-addr2line, and a component of the distribution without an install
+# target is an error. The tools of the distribution are the tools of the
+# toolchain, as llvm-mingw names them.
+TOOLCHAIN_TOOLS = $(TOOLS) $(TOOLS_WITHOUT_NAMES)
+
 -include config.mak
 
 HOSTCC ?= $(CC)
@@ -259,6 +267,7 @@ LLVM_CORE_CONFIG = $(LLVM_CONFIG) \
 	-DCMAKE_INSTALL_DO_STRIP=1 \
 	-DCMAKE_INSTALL_PREFIX=/clang \
 	-DLLVM_DISTRIBUTION_COMPONENTS='$(subst $(subst ,, ),;,$(DISTRIBUTION_COMPONENTS))' \
+	-DLLVM_TOOLCHAIN_TOOLS='$(subst $(subst ,, ),;,$(TOOLCHAIN_TOOLS))' \
 	-DLLVM_ENABLE_PROJECTS='clang;clang-tools-extra;lld' \
 	-DLLVM_ENABLE_PER_TARGET_RUNTIME_DIR=ON \
 	-DLLVM_INSTALL_TOOLCHAIN_ONLY=ON \
