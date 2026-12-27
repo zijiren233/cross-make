@@ -187,9 +187,16 @@ GetAllSources() {
   printf '%s\n' "${sources[@]}" | sort -u
 }
 
-# Generate a hash key based on all sources for caching
+# Generate a hash key based on all sources for caching: the names of the
+# archives, the hashes they are checked against and the revisions of
+# config.sub and config.guess. The names alone kept the sources of an
+# earlier download when a hash or a revision changed.
 GetSourcesCacheKey() {
-  GetAllSources | sha256sum | cut -d' ' -f1 | head -c 16
+  {
+    GetAllSources
+    cat "${PROJECT_DIR}"/hashes/*.sha1
+    grep -E '^CONFIG_(SUB|GUESS)_REV *=' "${PROJECT_DIR}/Makefile"
+  } | sha256sum | cut -d' ' -f1 | head -c 16
 }
 
 # List sources required by the clang (LLVM) toolchain build.
