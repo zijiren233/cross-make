@@ -349,7 +349,6 @@ FULL_LLVM_CONFIG += $(foreach t,i586-w64-mingw32 i686-w64-mingw32 x86_64-w64-min
 	$(foreach t,$(TARGETS),-DRUNTIMES_$(call normalise_target,$(t))_LIBCXX_HAS_MUSL_LIBC=ON) \
 	$(foreach t,$(TARGETS),-DRUNTIMES_$(call normalise_target,$(t))_LIBCXX_USE_COMPILER_RT=ON) \
 	$(foreach t,$(TARGETS),-DRUNTIMES_$(call normalise_target,$(t))_LIBUNWIND_ENABLE_SHARED=OFF) \
-	$(foreach t,$(TARGETS),-DRUNTIMES_$(call normalise_target,$(t))_LIBUNWIND_INSTALL_LIBRARY=OFF) \
 	$(foreach t,$(TARGETS),-DRUNTIMES_$(call normalise_target,$(t))_LIBUNWIND_USE_COMPILER_RT=ON) \
 	# end
 
@@ -808,6 +807,11 @@ install-openmp: $(foreach t,$(MINGW_TARGETS),obj_openmp/$(t)/.lc_built)
 # directory holding the .cfg, keeping the sysroot next to the install and the
 # toolchain relocatable; this replaces the DEFAULT_SYSROOT patch.
 #
+# The targets other than mingw name the unwinder as the mingw ones do: C
+# compiled with -fexceptions needs _Unwind_Resume and its kind, and the
+# driver links no library for them unless -unwindlib is given. C++ did not
+# show it, as libc++ carries the unwinder for its own use.
+#
 # rustc and the cc crate on a host of Windows name the mingw targets
 # x86_64-pc-windows-gnu, a spelling the driver keeps as it is: given on the
 # command line it wins over the one of the wrapper, and no file above matches.
@@ -822,7 +826,7 @@ install-openmp: $(foreach t,$(MINGW_TARGETS),obj_openmp/$(t)/.lc_built)
 install-configs_%: $(DESTDIR)$(OUTPUT)/clang/bin/clang
 	triple=$$($(DESTDIR)$(OUTPUT)/clang/bin/clang --target=$* -print-target-triple); \
 	extra="$(TARGET_CONFIG_$*)"; \
-	case "$*" in *-w64-mingw32) extra="$$extra -stdlib=libc++ -isystem<CFGDIR>/../include/$$triple/c++/v1 -isystem<CFGDIR>/../include/c++/v1";; esac; \
+	case "$*" in *-w64-mingw32) extra="$$extra -stdlib=libc++ -isystem<CFGDIR>/../include/$$triple/c++/v1 -isystem<CFGDIR>/../include/c++/v1";; *) extra="$$extra -unwindlib=libunwind";; esac; \
 	echo "--target=$* --sysroot=<CFGDIR>/../../$* $$extra" > $(DESTDIR)$(OUTPUT)/clang/bin/$$triple-clang.cfg; \
 	echo "--target=$* --sysroot=<CFGDIR>/../../$* $$extra" > $(DESTDIR)$(OUTPUT)/clang/bin/$$triple-clang++.cfg; \
 	echo "--target=$* --sysroot=<CFGDIR>/../../$* $$extra" > $(DESTDIR)$(OUTPUT)/clang/bin/$$triple-clang-cpp.cfg; \

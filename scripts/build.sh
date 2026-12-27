@@ -1208,6 +1208,18 @@ function BuildClang() {
     echo "clang-cl cmake smoke OK"
     TestCrossCC "${DIST_NAME}/bin/x86_64-linux-musl-clang"
     TestCrossCXX "${DIST_NAME}/bin/x86_64-linux-musl-clang++"
+    # C that unwinds: with -fexceptions the unwinder has to be linked, which
+    # the target takes from its configuration (-unwindlib=libunwind). C++
+    # does not show a missing one, as libc++ carries it for its own use.
+    printf 'static void f(int *p) { (void)p; }\nint g(void);\nint main(void) { int x = 0; __attribute__((cleanup(f))) int y = 0; return g() + x + y; }\nint g(void) { return 0; }\n' >"${DIST_NAME}/unwind-smoke.c"
+    if ! "${DIST_NAME}/bin/x86_64-linux-musl-clang" -fexceptions "${DIST_NAME}/unwind-smoke.c" -o "${DIST_NAME}/unwind-smoke" 2>"${DIST_NAME}/unwind-smoke.log"; then
+      echo "unwind smoke: C with -fexceptions does not link for x86_64-linux-musl"
+      head -n 3 "${DIST_NAME}/unwind-smoke.log" | cut -c1-200
+      rm -f "${DIST_NAME}/unwind-smoke.c" "${DIST_NAME}/unwind-smoke" "${DIST_NAME}/unwind-smoke.log"
+      return 1
+    fi
+    rm -f "${DIST_NAME}/unwind-smoke.c" "${DIST_NAME}/unwind-smoke" "${DIST_NAME}/unwind-smoke.log"
+    echo "unwind smoke OK"
     # mingw (windows-gnu) smoke: the toolchain ships its own CRT, so these
     # link complete PE executables with no external SDK
     for tgt in i586-w64-mingw32 i686-w64-mingw32 x86_64-w64-mingw32 aarch64-w64-mingw32; do
