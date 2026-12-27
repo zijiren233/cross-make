@@ -87,7 +87,31 @@ TOOLS = \
 	llvm-rc \
 	llvm-ml \
 	llvm-symbolizer \
+	llvm-readelf \
+	llvm-addr2line \
+	llvm-cxxfilt \
+	clang-scan-deps \
 	# end
+
+# Tools of the distribution that get no name under a target: the archiver
+# CMake and the cc crate look for beside clang-cl (llvm-mingw and the NDK
+# ship it), and the tool of manifests.
+TOOLS_WITHOUT_NAMES = \
+	llvm-lib \
+	llvm-mt \
+	# end
+
+# What the distribution installs: the compilers and the linker with what
+# they need, then the tools.
+DISTRIBUTION_COMPONENTS = clang clang-resource-headers lld LTO $(TOOLS) $(TOOLS_WITHOUT_NAMES)
+
+# LLVM gives a tool an install target only when it counts as a tool of the
+# toolchain, as the toolchain alone is installed. Its own list has the bare
+# names of binutils (readelf, addr2line) and not llvm-readelf and
+# llvm-addr2line, and a component of the distribution without an install
+# target is an error. The tools of the distribution are the tools of the
+# toolchain, as llvm-mingw names them.
+TOOLCHAIN_TOOLS = $(TOOLS) $(TOOLS_WITHOUT_NAMES)
 
 -include config.mak
 
@@ -242,7 +266,8 @@ LLVM_CORE_CONFIG = $(LLVM_CONFIG) \
 	-DCMAKE_BUILD_TYPE=Release \
 	-DCMAKE_INSTALL_DO_STRIP=1 \
 	-DCMAKE_INSTALL_PREFIX=/clang \
-	-DLLVM_DISTRIBUTION_COMPONENTS='clang;clang-resource-headers;lld;LTO;$(subst $(subst ,, ),;,$(TOOLS))' \
+	-DLLVM_DISTRIBUTION_COMPONENTS='$(subst $(subst ,, ),;,$(DISTRIBUTION_COMPONENTS))' \
+	-DLLVM_TOOLCHAIN_TOOLS='$(subst $(subst ,, ),;,$(TOOLCHAIN_TOOLS))' \
 	-DLLVM_ENABLE_PROJECTS='clang;clang-tools-extra;lld' \
 	-DLLVM_ENABLE_PER_TARGET_RUNTIME_DIR=ON \
 	-DLLVM_INSTALL_TOOLCHAIN_ONLY=ON \
@@ -324,13 +349,12 @@ FULL_LLVM_CONFIG += $(foreach t,i586-w64-mingw32 i686-w64-mingw32 x86_64-w64-min
 	$(foreach t,$(TARGETS),-DRUNTIMES_$(call normalise_target,$(t))_LIBCXX_HAS_MUSL_LIBC=ON) \
 	$(foreach t,$(TARGETS),-DRUNTIMES_$(call normalise_target,$(t))_LIBCXX_USE_COMPILER_RT=ON) \
 	$(foreach t,$(TARGETS),-DRUNTIMES_$(call normalise_target,$(t))_LIBUNWIND_ENABLE_SHARED=OFF) \
-	$(foreach t,$(TARGETS),-DRUNTIMES_$(call normalise_target,$(t))_LIBUNWIND_INSTALL_LIBRARY=OFF) \
 	$(foreach t,$(TARGETS),-DRUNTIMES_$(call normalise_target,$(t))_LIBUNWIND_USE_COMPILER_RT=ON) \
 	# end
 
 all: llvm musl mingw
 
-install: install-llvm install-musl install-zlib install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks install-openmp
+install: install-llvm install-musl install-zlib install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks install-openmp install-licenses
 
 llvm: | obj_llvm/.lc_built_3
 musl: | $(foreach t,$(TARGETS),obj_musl/$(t)/.lc_built)
@@ -343,7 +367,7 @@ install-winbuiltins: $(foreach t,$(WIN_BUILTIN_TARGETS),install-winbuiltins_$(t)
 install-symlinks: $(foreach t,$(TARGETS) $(MINGW_TARGETS),install-symlinks_$(t))
 install-mingw: $(foreach t,$(MINGW_TARGETS),install-mingw_$(t))
 
-.PHONY: all llvm musl mingw install-llvm install-musl install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks install-openmp install-win clean
+.PHONY: all llvm musl mingw install-llvm install-musl install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks install-openmp install-licenses install-win clean
 
 src_llvm: | $(LLVM_SRCDIR)
 	ln -sf $(LLVM_SRCDIR) $@
@@ -498,7 +522,11 @@ install-llvm: | obj_llvm/.lc_built_3
 # then cross-compiled with the installed <triple>-clang wrappers and linked
 # against the libc++/libunwind runtimes already built for that triple -- the
 # same bootstrap llvm-mingw uses for its Windows distributions. Host-side
-# zlib/zstd/libxml2 stay off, matching llvm-mingw's Windows builds.
+# zlib/zstd/libxml2 stay off, matching llvm-mingw's Windows builds. llvm-mt
+# is left out of the distribution there: it needs libxml2, and LLVM refuses
+# to generate for a component that has no install target. The definitions
+# after the core config win, as CMake keeps the last value of a name given
+# twice on the command line.
 CLANG_HOST_TRIPLE ?=
 CLANG_HOST_SYSPROC_x86_64 = AMD64
 CLANG_HOST_SYSPROC_aarch64 = ARM64
@@ -531,6 +559,7 @@ WIN_LLVM_CONFIG = $(LLVM_CORE_CONFIG) \
 	-DLLVM_ENABLE_ZLIB=OFF \
 	-DLLVM_ENABLE_ZSTD=OFF \
 	-DLLVM_ENABLE_LIBXML2=OFF \
+	-DLLVM_DISTRIBUTION_COMPONENTS='$(subst $(subst ,, ),;,$(filter-out llvm-mt,$(DISTRIBUTION_COMPONENTS)))' \
 	-DCMAKE_EXE_LINKER_FLAGS="-s" \
 	-DCMAKE_STRIP='$(CURDIR)/obj_llvm/bin/llvm-strip'
 
@@ -561,7 +590,7 @@ obj_llvm_win/launcher.exe: $(WIN_LAUNCHER_SRC) | obj_llvm_win/ install-llvm inst
 # the same names install-symlinks_% gives every target on unix, plus windres
 WIN_ALIASES = clang clang++ gcc g++ cpp cc c++ ld windres llvm-ar llvm-ranlib $(foreach tool,$(TOOLS),$(subst llvm-,,$(tool)))
 WIN_OUTPUT_ABS = $(abspath $(WIN_OUTPUT))
-install-win: | obj_llvm_win/.lc_built obj_llvm_win/launcher.exe install-llvm install-musl install-zlib install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks install-openmp
+install-win: | obj_llvm_win/.lc_built obj_llvm_win/launcher.exe install-llvm install-musl install-zlib install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks install-openmp install-licenses
 	rm -rf $(if $(DESTDIR),$(DESTDIR)$(WIN_OUTPUT_ABS),$(WIN_OUTPUT_ABS))
 	mkdir -p $(if $(DESTDIR),$(DESTDIR)$(WIN_OUTPUT_ABS),$(WIN_OUTPUT_ABS))
 	cp -a $(DESTDIR)$(OUTPUT)/. $(if $(DESTDIR),$(DESTDIR)$(WIN_OUTPUT_ABS),$(WIN_OUTPUT_ABS))/
@@ -705,6 +734,41 @@ install-mingw_%: | obj_sysroot/%/.lc_mingw_headers obj_mingw_crt/%/.lc_built obj
 	done
 	test -d "$(abspath $(DESTDIR)$(OUTPUT))/$*/share/doc/mingw-w64"
 
+# ---- License texts ----
+# The package carries binaries and libraries of LLVM (the compilers, the
+# linker, libc++, libc++abi, libunwind, compiler-rt and the runtime of
+# OpenMP), of musl and of the kernel headers, and the tools of LLVM have
+# zlib, zstd and libxml2 linked in. Their licenses ask that the texts
+# travel with the binaries. The texts of mingw-w64 go with each target
+# (install-mingw_%); the rest are collected here, as llvm-mingw does
+# (copylicenses.py) and the NDK does with its NOTICE.
+# Every file is asked for by its name: a source that renames its license
+# file stops the install instead of shipping a package without it.
+LICENSE_FILES = \
+	llvm/LICENSE.TXT:src_llvm/LICENSE.TXT \
+	clang/LICENSE.TXT:src_llvm/clang/LICENSE.TXT \
+	lld/LICENSE.TXT:src_llvm/lld/LICENSE.TXT \
+	libcxx/LICENSE.TXT:src_llvm/libcxx/LICENSE.TXT \
+	libcxxabi/LICENSE.TXT:src_llvm/libcxxabi/LICENSE.TXT \
+	libunwind/LICENSE.TXT:src_llvm/libunwind/LICENSE.TXT \
+	compiler-rt/LICENSE.TXT:src_llvm/compiler-rt/LICENSE.TXT \
+	openmp/LICENSE.TXT:src_llvm/openmp/LICENSE.TXT \
+	musl/COPYRIGHT:src_musl/COPYRIGHT \
+	zlib/LICENSE:src_zlib/LICENSE \
+	zstd/LICENSE:src_zstd/LICENSE \
+	zstd/COPYING:src_zstd/COPYING \
+	libxml2/Copyright:src_libxml2/Copyright \
+	linux-headers/GPL-2.0:src_kernel_headers/LICENSES/preferred/GPL-2.0 \
+	linux-headers/Linux-syscall-note:src_kernel_headers/LICENSES/exceptions/Linux-syscall-note \
+	# end
+install-licenses: | src_llvm src_musl src_kernel_headers src_zlib src_zstd src_libxml2
+	@set -e; for pair in $(LICENSE_FILES); do \
+		name=$${pair%%:*} file=$${pair#*:}; \
+		[ -f "$$file" ] || { echo "license file missing: $$file" >&2; exit 1; }; \
+		mkdir -p "$(DESTDIR)$(OUTPUT)/share/licenses/$$(dirname "$$name")"; \
+		cp "$$file" "$(DESTDIR)$(OUTPUT)/share/licenses/$$name"; \
+	done
+
 # ---- OpenMP runtime for the mingw targets ----
 # Built as llvm-mingw builds it (build-openmp.sh): a runtimes build of openmp
 # through the installed wrappers of the target, which give it the sysroot,
@@ -743,6 +807,11 @@ install-openmp: $(foreach t,$(MINGW_TARGETS),obj_openmp/$(t)/.lc_built)
 # directory holding the .cfg, keeping the sysroot next to the install and the
 # toolchain relocatable; this replaces the DEFAULT_SYSROOT patch.
 #
+# The targets other than mingw name the unwinder as the mingw ones do: C
+# compiled with -fexceptions needs _Unwind_Resume and its kind, and the
+# driver links no library for them unless -unwindlib is given. C++ did not
+# show it, as libc++ carries the unwinder for its own use.
+#
 # rustc and the cc crate on a host of Windows name the mingw targets
 # x86_64-pc-windows-gnu, a spelling the driver keeps as it is: given on the
 # command line it wins over the one of the wrapper, and no file above matches.
@@ -757,7 +826,7 @@ install-openmp: $(foreach t,$(MINGW_TARGETS),obj_openmp/$(t)/.lc_built)
 install-configs_%: $(DESTDIR)$(OUTPUT)/clang/bin/clang
 	triple=$$($(DESTDIR)$(OUTPUT)/clang/bin/clang --target=$* -print-target-triple); \
 	extra="$(TARGET_CONFIG_$*)"; \
-	case "$*" in *-w64-mingw32) extra="$$extra -stdlib=libc++ -isystem<CFGDIR>/../include/$$triple/c++/v1 -isystem<CFGDIR>/../include/c++/v1";; esac; \
+	case "$*" in *-w64-mingw32) extra="$$extra -stdlib=libc++ -isystem<CFGDIR>/../include/$$triple/c++/v1 -isystem<CFGDIR>/../include/c++/v1";; *) extra="$$extra -unwindlib=libunwind";; esac; \
 	echo "--target=$* --sysroot=<CFGDIR>/../../$* $$extra" > $(DESTDIR)$(OUTPUT)/clang/bin/$$triple-clang.cfg; \
 	echo "--target=$* --sysroot=<CFGDIR>/../../$* $$extra" > $(DESTDIR)$(OUTPUT)/clang/bin/$$triple-clang++.cfg; \
 	echo "--target=$* --sysroot=<CFGDIR>/../../$* $$extra" > $(DESTDIR)$(OUTPUT)/clang/bin/$$triple-clang-cpp.cfg; \

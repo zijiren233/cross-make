@@ -68,6 +68,8 @@ static const struct mode {
 	{ "c++", "clang++", T_TRIPLE },
 	{ "clang-cpp", "clang-cpp", T_TRIPLE },
 	{ "cpp", "clang-cpp", T_TRIPLE },
+	/* it reads the target from the compilation database it is given */
+	{ "clang-scan-deps", "clang-scan-deps", T_NONE },
 	{ "ld", "ld.lld", T_COFF_LD },
 	{ "windres", "llvm-windres", T_RC },
 	{ "dlltool", "llvm-dlltool", T_MACHINE },
@@ -126,15 +128,18 @@ static int fail(const char *msg, const char *detail)
 
 /* Split an alias name into the tool to start and what to tell it about the
  * target. A triple contains a dash, so the unprefixed names in bin/ (ld.lld,
- * lld-link, llvm-ar) are started under their own name. */
+ * lld-link, llvm-ar) are started under their own name, and a tool whose name
+ * has a dash of its own is split ahead of that dash. */
 static int alias_resolve(const char *name, struct alias *alias)
 {
 	const char *dash = strrchr(name, '-');
 	const char *tool;
 	size_t triple_len;
 	int written;
-	static const char cpp_suffix[] = "-clang-cpp";
 	size_t len = strlen(name);
+	/* the names with a dash of their own, at the end of an alias */
+	static const char *const compound[] = { "-clang-cpp", "-clang-scan-deps",
+	                                        NULL };
 	static const char *const emulation[] = {
 		[A_OTHER] = NULL, [A_X86] = "i386", [A_X86_64] = "i386:x86-64",
 		[A_ARM] = "arm", [A_AARCH64] = "arm64", [A_MIPSEL] = "r4000"
@@ -144,9 +149,14 @@ static int alias_resolve(const char *name, struct alias *alias)
 		[A_ARM] = "thumb2pe", [A_AARCH64] = "arm64pe", [A_MIPSEL] = NULL
 	};
 
-	if (len >= sizeof(cpp_suffix) - 1 &&
-	    !strcmp(name + len - (sizeof(cpp_suffix) - 1), cpp_suffix))
-		dash = name + len - (sizeof(cpp_suffix) - 1);
+	for (const char *const *c = compound; *c; c++) {
+		size_t n = strlen(*c);
+
+		if (len >= n && !strcmp(name + len - n, *c)) {
+			dash = name + len - n;
+			break;
+		}
+	}
 	if (!dash || !memchr(name, '-', (size_t)(dash - name)))
 		dash = NULL;
 	tool = dash ? dash + 1 : name;

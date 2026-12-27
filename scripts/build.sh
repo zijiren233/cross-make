@@ -1111,6 +1111,46 @@ function BuildClang() {
         echo "warning: ${tool} missing from clang/bin"
       fi
     done
+    # Tools the build systems look for beside clang-cl (CMake names llvm-lib
+    # first as its archiver and llvm-mt as its tool of manifests, the cc
+    # crate looks for llvm-lib) and under the name of the target: readelf
+    # and addr2line for the scripts of projects, clang-scan-deps for the
+    # modules of C++20 under CMake. The demangler is named cxxfilt under a
+    # target, as llvm-cxxfilt is spelled.
+    for tool in llvm-lib llvm-mt llvm-readelf llvm-addr2line llvm-cxxfilt clang-scan-deps; do
+      if [ ! -e "${DIST_NAME}/clang/bin/${tool}" ]; then
+        echo "clang tools smoke: ${tool} missing from clang/bin"
+        return 1
+      fi
+    done
+    for name in readelf addr2line cxxfilt clang-scan-deps; do
+      for tgt in x86_64-linux-musl x86_64-w64-mingw32; do
+        if [ ! -e "${DIST_NAME}/bin/${tgt}-${name}" ]; then
+          echo "clang tools smoke: ${tgt}-${name} missing from bin"
+          return 1
+        fi
+      done
+    done
+    "${DIST_NAME}/bin/x86_64-linux-musl-readelf" --version >/dev/null 2>&1 && \
+      "${DIST_NAME}/bin/x86_64-w64-mingw32-addr2line" --version >/dev/null 2>&1 && \
+      "${DIST_NAME}/bin/x86_64-linux-musl-cxxfilt" </dev/null >/dev/null 2>&1 && \
+      "${DIST_NAME}/clang/bin/clang-scan-deps" --version >/dev/null 2>&1 && \
+      "${DIST_NAME}/clang/bin/llvm-mt" -help >/dev/null 2>&1 || {
+        echo "clang tools smoke: readelf, addr2line, cxxfilt, clang-scan-deps or llvm-mt do not run"
+        return 1
+      }
+    # the texts of the licenses travel with the binaries
+    for f in share/licenses/llvm/LICENSE.TXT share/licenses/clang/LICENSE.TXT share/licenses/lld/LICENSE.TXT \
+             share/licenses/libcxx/LICENSE.TXT share/licenses/libcxxabi/LICENSE.TXT share/licenses/libunwind/LICENSE.TXT \
+             share/licenses/compiler-rt/LICENSE.TXT share/licenses/openmp/LICENSE.TXT share/licenses/musl/COPYRIGHT \
+             share/licenses/zlib/LICENSE share/licenses/zstd/LICENSE share/licenses/zstd/COPYING \
+             share/licenses/libxml2/Copyright share/licenses/linux-headers/GPL-2.0 \
+             share/licenses/linux-headers/Linux-syscall-note; do
+      if [ ! -s "${DIST_NAME}/${f}" ]; then
+        echo "license texts smoke: ${f} missing or empty"
+        return 1
+      fi
+    done
     # MSVC-ABI smoke: link a real exe per msvc target against the build-time
     # xwin SDK so the resource-dir builtins and the CRT link set are exercised.
     # '--' stops clang-cl from parsing the leading-slash absolute path as an
@@ -1137,8 +1177,60 @@ function BuildClang() {
       rm -f "${DIST_NAME}/clangcl-smoke.c" "${DIST_NAME}/clangcl-smoke.obj" "${DIST_NAME}/clangcl-smoke.exe"
     done
     echo "clang-cl link smoke OK"
+    # CMake with clang-cl: it takes the archiver and the tool of manifests
+    # from beside the compiler, llvm-lib and llvm-mt first. A project with a
+    # static library is configured and built through them. As in the Windows
+    # test, the compiler is tried on a static library too, so that the
+    # project needs no SDK. The exit of the configure tells little: with no
+    # archiver beside the compiler CMake settles for a missing one without a
+    # word, so the cache and the library are looked at. The exit of the run
+    # is taken here: under set -e a subshell that fails would end the script
+    # before its logs are read.
+    local DIST_ABS
+    DIST_ABS=$(cd "${DIST_NAME}" && pwd)
+    rm -rf "${DIST_NAME}/cmake-cl-smoke" && mkdir -p "${DIST_NAME}/cmake-cl-smoke/src"
+    printf 'cmake_minimum_required(VERSION 3.16)\nproject(greeting C)\nadd_library(greeting STATIC greeting.c)\n' >"${DIST_NAME}/cmake-cl-smoke/src/CMakeLists.txt"
+    printf 'int greeting(void){return 1;}\n' >"${DIST_NAME}/cmake-cl-smoke/src/greeting.c"
+    local made=1
+    (cd "${DIST_NAME}/cmake-cl-smoke" && \
+      cmake -S src -B build -G Ninja -Wno-dev -DCMAKE_SYSTEM_NAME=Windows \
+        -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
+        -DCMAKE_C_COMPILER="${DIST_ABS}/clang/bin/clang-cl" \
+        -DCMAKE_C_COMPILER_TARGET=x86_64-pc-windows-msvc \
+        -DCMAKE_RC_COMPILER="${DIST_ABS}/clang/bin/llvm-rc" \
+        -DCMAKE_LINKER="${DIST_ABS}/clang/bin/lld-link" \
+        -DCMAKE_MT="${DIST_ABS}/clang/bin/llvm-mt" >cmake.log 2>&1 && \
+      ninja -C build >ninja.log 2>&1) || made=0
+    if [ "${made}" = 1 ] && \
+       grep -q -x -F "CMAKE_AR:FILEPATH=${DIST_ABS}/clang/bin/llvm-lib" "${DIST_NAME}/cmake-cl-smoke/build/CMakeCache.txt" && \
+       [ -n "$(find "${DIST_NAME}/cmake-cl-smoke/build" -name greeting.lib)" ]; then
+      rm -rf "${DIST_NAME}/cmake-cl-smoke"
+    else
+      echo "clang-cl cmake smoke: CMake did not take llvm-lib as its archiver, or the library was not made"
+      for log in cmake.log ninja.log; do
+        [ -f "${DIST_NAME}/cmake-cl-smoke/${log}" ] || continue
+        echo "--- ${log}"
+        grep -n -A4 -m4 -E 'CMake Error|rror:|not found|No such|No space|FAILED' "${DIST_NAME}/cmake-cl-smoke/${log}" | cut -c1-220
+        tail -n 6 "${DIST_NAME}/cmake-cl-smoke/${log}" | cut -c1-220
+      done
+      rm -rf "${DIST_NAME}/cmake-cl-smoke"
+      return 1
+    fi
+    echo "clang-cl cmake smoke OK"
     TestCrossCC "${DIST_NAME}/bin/x86_64-linux-musl-clang"
     TestCrossCXX "${DIST_NAME}/bin/x86_64-linux-musl-clang++"
+    # C that unwinds: with -fexceptions the unwinder has to be linked, which
+    # the target takes from its configuration (-unwindlib=libunwind). C++
+    # does not show a missing one, as libc++ carries it for its own use.
+    printf 'static void f(int *p) { (void)p; }\nint g(void);\nint main(void) { int x = 0; __attribute__((cleanup(f))) int y = 0; return g() + x + y; }\nint g(void) { return 0; }\n' >"${DIST_NAME}/unwind-smoke.c"
+    if ! "${DIST_NAME}/bin/x86_64-linux-musl-clang" -fexceptions "${DIST_NAME}/unwind-smoke.c" -o "${DIST_NAME}/unwind-smoke" 2>"${DIST_NAME}/unwind-smoke.log"; then
+      echo "unwind smoke: C with -fexceptions does not link for x86_64-linux-musl"
+      head -n 3 "${DIST_NAME}/unwind-smoke.log" | cut -c1-200
+      rm -f "${DIST_NAME}/unwind-smoke.c" "${DIST_NAME}/unwind-smoke" "${DIST_NAME}/unwind-smoke.log"
+      return 1
+    fi
+    rm -f "${DIST_NAME}/unwind-smoke.c" "${DIST_NAME}/unwind-smoke" "${DIST_NAME}/unwind-smoke.log"
+    echo "unwind smoke OK"
     # mingw (windows-gnu) smoke: the toolchain ships its own CRT, so these
     # link complete PE executables with no external SDK
     for tgt in i586-w64-mingw32 i686-w64-mingw32 x86_64-w64-mingw32 aarch64-w64-mingw32; do
@@ -1265,6 +1357,8 @@ function BuildClang() {
       "${WIN_DIST}/clang/bin/lld-link.exe" \
       "${WIN_DIST}/clang/bin/ld.lld.exe" \
       "${WIN_DIST}/clang/bin/llvm-windres.exe" \
+      "${WIN_DIST}/clang/bin/llvm-lib.exe" \
+      "${WIN_DIST}/clang/bin/clang-scan-deps.exe" \
       "${WIN_DIST}/bin/${CANADIAN_HOST}-clang.exe" \
       "${WIN_DIST}/bin/${CANADIAN_HOST}-gcc.exe" \
       "${WIN_DIST}/bin/${CANADIAN_HOST}-clang++.exe" \
@@ -1278,8 +1372,14 @@ function BuildClang() {
       "${WIN_DIST}/bin/${CANADIAN_HOST}-ar.exe" \
       "${WIN_DIST}/bin/${CANADIAN_HOST}-llvm-ar.exe" \
       "${WIN_DIST}/bin/${CANADIAN_HOST}-llvm-ranlib.exe" \
+      "${WIN_DIST}/bin/${CANADIAN_HOST}-readelf.exe" \
+      "${WIN_DIST}/bin/${CANADIAN_HOST}-addr2line.exe" \
+      "${WIN_DIST}/bin/${CANADIAN_HOST}-clang-scan-deps.exe" \
       "${WIN_DIST}/${CANADIAN_HOST}/include/omp.h" \
       "${WIN_DIST}/${CANADIAN_HOST}/lib/libomp.dll.a" \
+      "${WIN_DIST}/${CANADIAN_HOST}/bin/libomp.dll" \
+      "${WIN_DIST}/share/licenses/llvm/LICENSE.TXT" \
+      "${WIN_DIST}/share/licenses/musl/COPYRIGHT" \
       "${WIN_DIST}/${CANADIAN_HOST}/bin/libomp.dll" \
       "${WIN_DIST}/bin/x86_64-linux-musl-clang.exe" \
       "${WIN_DIST}/bin/x86_64-linux-musl-ar.exe" \
