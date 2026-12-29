@@ -764,7 +764,11 @@ It belongs to the clang toolchain (`build.sh -e clang`, `sources.sh -T clang`). 
 
 They are built as host dependencies of the clang toolchain; zstd is also used by GCC. `ZLIB_SITE` is the GitHub release page, because `zlib.net` dropped the old tarballs, and the download rule reads the version from the archive name. The CMake of libxml2 prints `2.9.13` during the build; that is a fallback string.
 
-The `configure` of libxml2 stops with `pkg-config not found` when the host has none, whatever `--with-zlib` says; the check is unconditional in 2.15. The containers of `single-target.yml` install `pkgconf` for the clang build, and the macOS runners carry it in their image.
+The `configure` of libxml2 stops with `pkg-config not found` when the host has none, whatever the options of zlib say; the check is unconditional in 2.15. The containers of `single-target.yml` install `pkgconf` for the clang build, and the macOS runners carry it in their image.
+
+libxml2 is there for `llvm-mt` alone and is built without zlib: LLVM links the archive into `LLVMWindowsManifest` as it is, with zlib that link would want the symbols of zlib, and the link test of the configure of LLVM, which links the archive alone, would fail on them. That failure is what `0100-libxml2-config.patch` skipped, a patch of the set the LLVM part came with: it answered the test with `ON`, the value went into `llvm/Config/config.h` as `#define LLVM_ENABLE_LIBXML2 ON`, and the preprocessor reads `ON` as 0. So `llvm-mt` was built without its code of libxml2 in the packages up to v0.8.2 and answered `no libxml2` to every manifest. The patch is gone from the set of 23.1.8: the test of upstream runs, and with `LLVM_ENABLE_LIBXML2=FORCE_ON` an archive it cannot link stops the build. The directories of the earlier versions keep their copy; they are not built. The smoke of the clang toolchain merges a manifest.
+
+`lld-link` gives the manifests of `/MANIFESTINPUT` to `mt.exe`, the name of the tool of the Windows SDK, and looks for that name alone in the PATH (llvm/llvm-project #119318): `bin/mt.exe` is a link to `llvm-mt`, and the smoke links an executable with a manifest in the input.
 
 ### 6.14 The macOS host
 

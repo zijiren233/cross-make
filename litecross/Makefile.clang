@@ -354,7 +354,7 @@ FULL_LLVM_CONFIG += $(foreach t,i586-w64-mingw32 i686-w64-mingw32 x86_64-w64-min
 
 all: llvm musl mingw
 
-install: install-llvm install-musl install-zlib install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks install-openmp install-licenses
+install: install-llvm install-musl install-zlib install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks install-mt install-openmp install-licenses
 
 llvm: | obj_llvm/.lc_built_3
 musl: | $(foreach t,$(TARGETS),obj_musl/$(t)/.lc_built)
@@ -367,7 +367,7 @@ install-winbuiltins: $(foreach t,$(WIN_BUILTIN_TARGETS),install-winbuiltins_$(t)
 install-symlinks: $(foreach t,$(TARGETS) $(MINGW_TARGETS),install-symlinks_$(t))
 install-mingw: $(foreach t,$(MINGW_TARGETS),install-mingw_$(t))
 
-.PHONY: all llvm musl mingw install-llvm install-musl install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks install-openmp install-licenses install-win clean
+.PHONY: all llvm musl mingw install-llvm install-musl install-kernel-headers install-configs install-winbuiltins install-mingw install-symlinks install-mt install-openmp install-licenses install-win clean
 
 src_llvm: | $(LLVM_SRCDIR)
 	ln -sf $(LLVM_SRCDIR) $@
@@ -458,8 +458,12 @@ obj_zstd/.lc_built: | obj_zstd/ src_zstd
 	cp src_zstd/lib/zstd.h src_zstd/lib/zstd_errors.h obj_zstd/
 	touch $@
 
+# libxml2 is there for llvm-mt alone, and without zlib: the archive is
+# linked into LLVMWindowsManifest as it is, and with zlib it would leave the
+# symbols of zlib undefined there; the link test of the configure of LLVM
+# links the archive alone and would fail on them as well.
 obj_libxml2/.lc_configured: export CC := $(CCACHE) $(CC)
-obj_libxml2/.lc_configured: | obj_libxml2/ src_libxml2 obj_zlib/.lc_built
+obj_libxml2/.lc_configured: | obj_libxml2/ src_libxml2
 	cd obj_libxml2 && sh ../src_libxml2/configure \
 		--prefix= \
 		--host=`sh ../src_libxml2/config.guess` \
@@ -480,7 +484,7 @@ obj_libxml2/.lc_configured: | obj_libxml2/ src_libxml2 obj_zlib/.lc_built
 		--without-readline \
 		--without-modules \
 		--without-lzma \
-		--with-zlib=$(CURDIR)/obj_zlib
+		--without-zlib
 	touch $@
 
 obj_libxml2/.lc_built: | obj_libxml2/.lc_configured
@@ -630,6 +634,10 @@ install-kernel-headers_%: | obj_kernel_headers/%/.lc_built
 
 # Real-file anchor so install-configs never races install-llvm under -j
 $(DESTDIR)$(OUTPUT)/clang/bin/clang: install-llvm
+	@test -f $@ || { echo "expected $@ after install-llvm" >&2; exit 1; }
+
+# The same anchor for install-mt
+$(DESTDIR)$(OUTPUT)/clang/bin/llvm-mt: install-llvm
 	@test -f $@ || { echo "expected $@ after install-llvm" >&2; exit 1; }
 
 # llvm 16+ has only the major version number in the resource dir
@@ -867,6 +875,13 @@ install-symlinks_%: | $(DESTDIR)$(OUTPUT)/bin/
 	# ships the same two, its #302)
 	cd $(DESTDIR)$(OUTPUT)/bin && ln -sf ../clang/bin/llvm-ar $*-llvm-ar
 	cd $(DESTDIR)$(OUTPUT)/bin && ln -sf ../clang/bin/llvm-ranlib $*-llvm-ranlib
+
+# lld-link gives the manifests of /MANIFESTINPUT to mt.exe, the name of the
+# tool of the Windows SDK, and looks for that name alone in the PATH
+# (llvm/llvm-project #119318). llvm-mt does the same work, and is what the
+# name leads to where that directory comes first in the PATH.
+install-mt: | $(DESTDIR)$(OUTPUT)/bin/ $(DESTDIR)$(OUTPUT)/clang/bin/llvm-mt
+	cd $(DESTDIR)$(OUTPUT)/bin && ln -sf ../clang/bin/llvm-mt mt.exe
 
 clean:
 	rm -rf src_* obj_*

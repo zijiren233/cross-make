@@ -1139,6 +1139,26 @@ function BuildClang() {
         echo "clang tools smoke: readelf, addr2line, cxxfilt, clang-scan-deps or llvm-mt do not run"
         return 1
       }
+    # llvm-mt merges manifests. A tool built without libxml2 runs, answers
+    # its help and says "no libxml2" to the first manifest.
+    printf '%s\n' \
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' \
+      '<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">' \
+      '  <assemblyIdentity type="win32" name="clang-manifest-smoke" version="1.0.0.0"/>' \
+      '</assembly>' >"${DIST_NAME}/manifest-smoke.manifest"
+    "${DIST_NAME}/clang/bin/llvm-mt" -manifest "${DIST_NAME}/manifest-smoke.manifest" \
+        "-out:${DIST_NAME}/manifest-smoke.out" && \
+      grep -q 'name="clang-manifest-smoke"' "${DIST_NAME}/manifest-smoke.out" || {
+        echo "clang tools smoke: llvm-mt does not merge manifests"
+        rm -f "${DIST_NAME}/manifest-smoke.manifest" "${DIST_NAME}/manifest-smoke.out"
+        return 1
+      }
+    [ -e "${DIST_NAME}/bin/mt.exe" ] && [ "$(readlink "${DIST_NAME}/bin/mt.exe")" = "../clang/bin/llvm-mt" ] || {
+        echo "clang tools smoke: bin/mt.exe does not lead to llvm-mt"
+        rm -f "${DIST_NAME}/manifest-smoke.manifest" "${DIST_NAME}/manifest-smoke.out"
+        return 1
+      }
+    rm -f "${DIST_NAME}/manifest-smoke.out"
     # the texts of the licenses travel with the binaries
     for f in share/licenses/llvm/LICENSE.TXT share/licenses/clang/LICENSE.TXT share/licenses/lld/LICENSE.TXT \
              share/licenses/libcxx/LICENSE.TXT share/licenses/libcxxabi/LICENSE.TXT share/licenses/libunwind/LICENSE.TXT \
@@ -1154,7 +1174,9 @@ function BuildClang() {
     # MSVC-ABI smoke: link a real exe per msvc target against the build-time
     # xwin SDK so the resource-dir builtins and the CRT link set are exercised.
     # '--' stops clang-cl from parsing the leading-slash absolute path as an
-    # MSVC option.
+    # MSVC option. The manifest comes in through /MANIFESTINPUT, which sends
+    # lld-link to mt.exe: the link fails when the name is not in the PATH or
+    # the tool behind it merges nothing.
     local SPLAT="${XWIN_SDK}/splat"
     local sm_arch sm_machine
     for t in x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
@@ -1164,18 +1186,30 @@ function BuildClang() {
       esac
       printf 'int main(void){return 0;}\n' >"${DIST_NAME}/clangcl-smoke.c"
       "${DIST_NAME}/clang/bin/clang-cl" /nologo --target=$t /c "/Fo:${DIST_NAME}/clangcl-smoke.obj" -- "${DIST_NAME}/clangcl-smoke.c"
-      "${DIST_NAME}/clang/bin/lld-link" /nologo /machine:$sm_machine /subsystem:console /entry:mainCRTStartup \
-        "/out:${DIST_NAME}/clangcl-smoke.exe" "${DIST_NAME}/clangcl-smoke.obj" \
+      PATH="${DIST_NAME}/bin:${PATH}" "${DIST_NAME}/clang/bin/lld-link" /nologo /machine:$sm_machine /subsystem:console /entry:mainCRTStartup \
+        "/out:${DIST_NAME}/clangcl-smoke.exe" "${DIST_NAME}/clangcl-smoke.obj" /MANIFEST:EMBED "/MANIFESTINPUT:${DIST_NAME}/manifest-smoke.manifest" \
         "${DIST_NAME}/clang/lib/clang/${LLVM_VER%%.*}/lib/$t/clang_rt.builtins.lib" \
         "/libpath:${SPLAT}/crt/lib/${sm_arch}" "/libpath:${SPLAT}/sdk/lib/ucrt/${sm_arch}" "/libpath:${SPLAT}/sdk/lib/um/${sm_arch}" \
-        libcmt.lib libvcruntime.lib libucrt.lib
+        libcmt.lib libvcruntime.lib libucrt.lib || {
+        echo "clang-cl link smoke: $t did not link with a manifest in the input"
+        rm -f "${DIST_NAME}/clangcl-smoke.c" "${DIST_NAME}/clangcl-smoke.obj" "${DIST_NAME}/clangcl-smoke.exe"
+        return 1
+      }
       file "${DIST_NAME}/clangcl-smoke.exe" | grep -q "PE.*Windows" || {
         echo "clang-cl link smoke: $t output is not a PE executable"
         rm -f "${DIST_NAME}/clangcl-smoke.c" "${DIST_NAME}/clangcl-smoke.obj" "${DIST_NAME}/clangcl-smoke.exe"
         return 1
       }
+      # the manifest is in the resources of the executable, as the text it was
+      "${DIST_NAME}/clang/bin/llvm-readobj" --coff-resources "${DIST_NAME}/clangcl-smoke.exe" 2>/dev/null | grep -q "RT_MANIFEST" ||
+        grep -a -q 'name="clang-manifest-smoke"' "${DIST_NAME}/clangcl-smoke.exe" || {
+        echo "clang-cl link smoke: $t output carries no manifest"
+        rm -f "${DIST_NAME}/clangcl-smoke.c" "${DIST_NAME}/clangcl-smoke.obj" "${DIST_NAME}/clangcl-smoke.exe"
+        return 1
+      }
       rm -f "${DIST_NAME}/clangcl-smoke.c" "${DIST_NAME}/clangcl-smoke.obj" "${DIST_NAME}/clangcl-smoke.exe"
     done
+    rm -f "${DIST_NAME}/manifest-smoke.manifest"
     echo "clang-cl link smoke OK"
     # CMake with clang-cl: it takes the archiver and the tool of manifests
     # from beside the compiler, llvm-lib and llvm-mt first. A project with a
