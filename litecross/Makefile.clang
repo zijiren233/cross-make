@@ -460,7 +460,8 @@ obj_zstd/.lc_built: | obj_zstd/ src_zstd
 
 # libxml2 is there for llvm-mt alone, and without zlib: the archive is
 # linked into LLVMWindowsManifest as it is, and with zlib it would leave the
-# symbols of zlib undefined there.
+# symbols of zlib undefined there; the link test of the configure of LLVM
+# links the archive alone and would fail on them as well.
 obj_libxml2/.lc_configured: export CC := $(CCACHE) $(CC)
 obj_libxml2/.lc_configured: | obj_libxml2/ src_libxml2
 	cd obj_libxml2 && sh ../src_libxml2/configure \
