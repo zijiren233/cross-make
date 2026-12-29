@@ -1,6 +1,14 @@
-Disable broken test for libxml2 xmlReadMemory
-It's not defined in xmlreader.h (it's defined in parser.h).
-Since we never install a 32-bit version and the test fails, we disable it.
+Skip the link test for libxml2 and answer it with a 1
+
+The value ends up in llvm/Config/config.h as it is,
+`#cmakedefine LLVM_ENABLE_LIBXML2 ${LLVM_ENABLE_LIBXML2}`. With ON the
+header reads `#define LLVM_ENABLE_LIBXML2 ON`, and the preprocessor
+takes the word ON for 0: llvm-mt is built without its code of libxml2
+and answers "no libxml2" to every manifest. 1 is the value the test of
+upstream sets when it passes.
+
+The test stays out: it links libxml2.a alone, and a 32-bit library on a
+64-bit system would fail it as well.
 --- a/llvm/cmake/config-ix.cmake
 +++ b/llvm/cmake/config-ix.cmake
 @@ -224,30 +224,7 @@ if(LLVM_ENABLE_LIBXML2)
@@ -31,7 +39,7 @@ Since we never install a 32-bit version and the test fails, we disable it.
 -        message(FATAL_ERROR "Failed to configure static libxml2, but LLVM_USE_STATIC_LIBXML2=ON")
 -      endif()
 -    endif()
-+    set(HAVE_LIBXML2 ON)
++    set(HAVE_LIBXML2 1)
    endif()
    set(LLVM_ENABLE_LIBXML2 "${HAVE_LIBXML2}")
  endif()
