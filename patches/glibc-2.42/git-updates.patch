@@ -7,10 +7,10 @@ index 0000000000..d4e33f2df3
 +For the GNU C Library Security Advisories, see the git master branch:
 +https://sourceware.org/git/?p=glibc.git;a=tree;f=advisories;hb=HEAD
 diff --git a/NEWS b/NEWS
-index f0b0e924a4..da07eef2b8 100644
+index f0b0e924a4..69c0e64907 100644
 --- a/NEWS
 +++ b/NEWS
-@@ -5,6 +5,135 @@ See the end for copying conditions.
+@@ -5,6 +5,141 @@ See the end for copying conditions.
  Please send GNU C library bug reports via <https://sourceware.org/bugzilla/>
  using `glibc' in the "product" field.
  
@@ -137,11 +137,17 @@ index f0b0e924a4..da07eef2b8 100644
 +    bytes, exceeding MB_CUR_MAX==1
 +  [35136] regex: double free after partial realloc failure in
 +    re_copy_regs (CVE-2026-145112)
++  [35137] locale: catopen: Directory traversal via the LANG environment
++    variable (CVE-2026-146837)
 +  [35140] network: Potential buffer overread with crafted DNS response
 +    and RES_NOAAAA (CVE-2026-148716)
 +  [35141] math: AArch64 AdvSIMD powf uses inconsistent tie rounding
 +  [35142] math: AArch64 AdvSIMD pow uses inconsistent tie rounding
 +  [35149] network: Reachable assert after res_nsend in RES_NOAAAA mode
++  [35170] nptl: adjust_stack_prot() leaves stale MADV_GUARD_INSTALL
++    markers when falling back to PROT_NONE, causing SIGSEGV in reused
++    thread stack
++  [35251] libc: sync_file_range ignores the flags argument on mips o32
 +
  Version 2.42
  
@@ -746,6 +752,237 @@ index b8f8a829ca..0000000000
 -  scripts/process-advisories.sh news
 -
 -and copy the content into the NEWS file.
+diff --git a/catgets/Makefile b/catgets/Makefile
+index 05229127b7..b6b39b71d2 100644
+--- a/catgets/Makefile
++++ b/catgets/Makefile
+@@ -33,7 +33,10 @@ others		= gencat
+ install-bin	= gencat
+ extra-objs	= $(gencat-modules:=.o)
+ 
+-tests = tst-catgets
++tests = \
++  tst-catgets \
++  tst-catopen-path-traversal \
++  # tests
+ test-srcs = test-gencat
+ 
+ ifeq ($(run-built-tests),yes)
+@@ -110,6 +113,8 @@ $(objpfx)de/libc.cat: $(objpfx)de.msg $(objpfx)gencat
+ 	$(built-program-cmd-after-env) $@ $<; \
+ 	$(evaluate-test)
+ $(objpfx)tst-catgets.out: $(objpfx)de/libc.cat
++$(objpfx)tst-catopen-path-traversal.out: $(objpfx)de/libc.cat \
++					 $(objpfx)test2.cat
+ 
+ # Generate a non-simple input file.
+ $(objpfx)de.msg: xopen-msg.awk $(..)po/de.po
+diff --git a/catgets/catgets.c b/catgets/catgets.c
+index 3be5d6cb24..08d7dcbf65 100644
+--- a/catgets/catgets.c
++++ b/catgets/catgets.c
+@@ -18,6 +18,7 @@
+ #include <errno.h>
+ #include <locale.h>
+ #include <nl_types.h>
++#include <stdbool.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <unistd.h>
+@@ -26,6 +27,23 @@
+ #include "catgetsinfo.h"
+ 
+ 
++static bool
++valid_env_var (const char *env_var)
++{
++  if (env_var == NULL || *env_var == '\0'
++      || strchr (env_var, '/') != NULL || strcmp (env_var, "..") == 0)
++    return false;
++
++  /* Reject a codeset equal to "..", which %c in NLSPATH would otherwise
++     expand to a parent-directory component.  */
++  const char *codeset = strchr (env_var + 1, '.');
++  if (codeset != NULL && strcmp (codeset + 1, "..") == 0)
++    return false;
++
++  return true;
++}
++
++
+ /* Open the catalog and return a descriptor for the catalog.  */
+ nl_catd
+ catopen (const char *cat_name, int flag)
+@@ -44,8 +62,8 @@ catopen (const char *cat_name, int flag)
+ 	/* Use the LANG environment variable.  */
+ 	env_var = getenv ("LANG");
+ 
+-      if (env_var == NULL || *env_var == '\0'
+-	  || (__libc_enable_secure && strchr (env_var, '/') != NULL))
++      /* Do not allow accessing files outside the dedicated directories.  */
++      if (!valid_env_var (env_var))
+ 	env_var = "C";
+ 
+       nlspath = getenv ("NLSPATH");
+diff --git a/catgets/tst-catopen-path-traversal.c b/catgets/tst-catopen-path-traversal.c
+new file mode 100644
+index 0000000000..bba631f269
+--- /dev/null
++++ b/catgets/tst-catopen-path-traversal.c
+@@ -0,0 +1,153 @@
++/* Test that catopen rejects locale values with path traversal (bug 35137).
++   Copyright (C) 2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <locale.h>
++#include <nl_types.h>
++#include <stdlib.h>
++#include <support/check.h>
++#include <support/support.h>
++#include <support/temp_file.h>
++#include <support/xunistd.h>
++
++static void
++check_rejected (const char *nlspath, const char *lang, const char *cat_name,
++		int flag)
++{
++  TEST_COMPARE (setenv ("NLSPATH", nlspath, 1), 0);
++  if (lang != NULL)
++    TEST_COMPARE (setenv ("LANG", lang, 1), 0);
++
++  nl_catd cd = catopen (cat_name, flag);
++  TEST_VERIFY (cd == (nl_catd) -1);
++  if (cd != (nl_catd) -1)
++    TEST_COMPARE (catclose (cd), 0);
++}
++
++static int
++do_test (void)
++{
++  char *objpfx = xasprintf ("%s/catgets", support_objdir_root);
++  char *nlspath_L = xasprintf ("%s/%%L/%%N.cat", objpfx);
++  char *nlspath_l = xasprintf ("%s/%%l/%%N.cat", objpfx);
++  char *nlspath_de_L = xasprintf ("%s/de/%%L/%%N.cat", objpfx);
++  char *nlspath_de_c = xasprintf ("%s/de/%%c/%%N.cat", objpfx);
++  char *abs_de = xasprintf ("%s/de", objpfx);
++  char *test2_cat = xasprintf ("%s/test2.cat", objpfx);
++
++  /* Verify that a legitimate LANG value loads the expected catalog.  */
++  TEST_COMPARE (setenv ("NLSPATH", nlspath_L, 1), 0);
++  TEST_COMPARE (setenv ("LANG", "de", 1), 0);
++  nl_catd cd = catopen ("libc", 0);
++  TEST_VERIFY_EXIT (cd != (nl_catd) -1);
++  TEST_COMPARE (catclose (cd), 0);
++
++  /* A bare ".." in LANG must be rejected.  Without the fix this resolves
++     to <objpfx>/de/../test2.cat, which is an existing catalog.  */
++  check_rejected (nlspath_de_L, "..", "test2", 0);
++
++  /* A relative path leaving and re-entering the catalog directory must
++     be rejected.  Without the fix this resolves to
++     <objpfx>/de/../de/libc.cat.  */
++  check_rejected (nlspath_de_L, "../de", "libc", 0);
++
++  /* Multiple levels of directory traversal must be rejected.  Without
++     the fix this resolves to <objpfx>/de/../../catgets/de/libc.cat.  */
++  check_rejected (nlspath_de_L, "../../catgets/de", "libc", 0);
++
++  /* A path containing "/.." must be rejected.  Without the fix this
++     resolves to <objpfx>/de/../test2.cat.  */
++  check_rejected (nlspath_L, "de/..", "test2", 0);
++
++  /* Any path separator in LANG must be rejected even without "..".
++     Without the fix this resolves to <objpfx>/./de/libc.cat.  */
++  check_rejected (nlspath_L, "./de", "libc", 0);
++
++  /* An absolute path in LANG must be rejected when NLSPATH starts with %L.
++     Without the fix this resolves to <objpfx>/de/libc.cat.  */
++  check_rejected ("%L/%N.cat", abs_de, "libc", 0);
++
++  /* A codeset equal to ".." must also be rejected so %c cannot traverse
++     into the parent directory.  Without the fix this resolves to
++     <objpfx>/de/../test2.cat.  */
++  check_rejected (nlspath_de_c, "de...", "test2", 0);
++  check_rejected (nlspath_de_c, "....", "test2", 0);
++
++  /* Verify that rejected LANG values fall back to the "C" locale rather
++     than using the untrusted value.  */
++  char *tmpdir = support_create_temp_directory ("tst-catopen-path-traversal-");
++  char *cdir = xasprintf ("%s/C", tmpdir);
++  xmkdir (cdir, 0777);
++  add_temp_file (cdir);
++  char *ccat = xasprintf ("%s/test2.cat", cdir);
++  xsymlink (test2_cat, ccat);
++  add_temp_file (ccat);
++  char *nlspath_tmp = xasprintf ("%s/%%L/%%N.cat", tmpdir);
++
++  static const char *const bad_langs[] = { "..", "../de", "de..." };
++  for (size_t i = 0; i < sizeof (bad_langs) / sizeof (bad_langs[0]); ++i)
++    {
++      TEST_COMPARE (setenv ("NLSPATH", nlspath_tmp, 1), 0);
++      TEST_COMPARE (setenv ("LANG", bad_langs[i], 1), 0);
++      cd = catopen ("test2", 0);
++      TEST_VERIFY (cd != (nl_catd) -1);
++      if (cd != (nl_catd) -1)
++	{
++	  TEST_COMPARE_STRING (catgets (cd, 42, 1, "fallback"),
++			       "Explicitly assigned #2");
++	  TEST_COMPARE (catclose (cd), 0);
++	}
++    }
++
++  free (nlspath_tmp);
++  free (ccat);
++  free (cdir);
++  free (tmpdir);
++
++  /* Verify NL_CAT_LOCALE continues to work with a valid locale, and
++     rejects a slash-prefixed locale name returned by setlocale.  */
++  xsetlocale (LC_MESSAGES, "de_DE.ISO-8859-1");
++  TEST_COMPARE (setenv ("NLSPATH", nlspath_l, 1), 0);
++  cd = catopen ("libc", NL_CAT_LOCALE);
++  TEST_VERIFY_EXIT (cd != (nl_catd) -1);
++  TEST_COMPARE (catclose (cd), 0);
++
++  /* With LOCPATH set (as under "make check"), directory-based locale
++     lookup must accept a leading '/'; without LOCPATH it may fail if
++     only locale-archive is installed.  */
++  if (getenv ("LOCPATH") != NULL)
++    {
++      xsetlocale (LC_MESSAGES, "/de_DE.ISO-8859-1");
++      check_rejected (nlspath_l, NULL, "libc", NL_CAT_LOCALE);
++    }
++  else if (setlocale (LC_MESSAGES, "/de_DE.ISO-8859-1") != NULL)
++    check_rejected (nlspath_l, NULL, "libc", NL_CAT_LOCALE);
++
++  xsetlocale (LC_MESSAGES, "C");
++
++  free (test2_cat);
++  free (abs_de);
++  free (nlspath_de_c);
++  free (nlspath_de_L);
++  free (nlspath_l);
++  free (nlspath_L);
++  free (objpfx);
++
++  return 0;
++}
++
++#include <support/test-driver.c>
 diff --git a/ctype/ctype-info.c b/ctype/ctype-info.c
 index b7d3422726..fb5acf9419 100644
 --- a/ctype/ctype-info.c
@@ -4843,19 +5080,27 @@ index e6481d5694..a1ffc7ae15 100644
    tst-robustpi2 \
    tst-robustpi3 \
 diff --git a/nptl/allocatestack.c b/nptl/allocatestack.c
-index 800ca89720..fb8a60a21d 100644
+index 800ca89720..960c80bb6a 100644
 --- a/nptl/allocatestack.c
 +++ b/nptl/allocatestack.c
-@@ -240,7 +240,7 @@ setup_stack_prot (char *mem, size_t size, struct pthread *pd,
+@@ -238,9 +238,14 @@ setup_stack_prot (char *mem, size_t size, struct pthread *pd,
+ }
+ 
  /* Update the guard area of the thread stack MEM of size SIZE with the new
-    GUARDISZE.  It uses the method defined by PD stack_mode.  */
+-   GUARDISZE.  It uses the method defined by PD stack_mode.  */
++   GUARDSIZE.  It uses the method defined by PD stack_mode.
++
++   Return true if the guard area was updated or if no change was required.
++   Return false if the kernel failed to change it, with errno set by the
++   failed call.  In this case the stack protection is unspecified and the
++   caller should not use the stack.  */
  static inline bool
 -adjust_stack_prot (char *mem, size_t size, const struct pthread *pd,
 +adjust_stack_prot (char *mem, size_t size, struct pthread *pd,
  		   size_t guardsize, size_t pagesize_m1)
  {
    /* The required guard area is larger than the current one.  For
-@@ -258,11 +258,23 @@ adjust_stack_prot (char *mem, size_t size, const struct pthread *pd,
+@@ -258,11 +263,31 @@ adjust_stack_prot (char *mem, size_t size, const struct pthread *pd,
       so use the new guard placement with the new size.  */
    if (guardsize > pd->guardsize)
      {
@@ -4878,13 +5123,21 @@ index 800ca89720..fb8a60a21d 100644
 +				ALLOCATE_GUARD_PROT_NONE);
 +	}
 +
++      /* The mprotect does not remove the MADV_GUARD_INSTALL markers, and
++	 if the stack is later reused with a smaller guard, the pages given
++	 back to the stack would still fault.  */
++      if (pd->stack_mode == ALLOCATE_GUARD_MADV_GUARD
++	  && __madvise (guard, guardsize, MADV_GUARD_REMOVE) != 0
++	  && pd->guardsize != 0)
++	return false;
++
 +      pd->stack_mode = ALLOCATE_GUARD_PROT_NONE;
 +      return __mprotect (guard, guardsize, PROT_NONE) == 0;
      }
    /* The current guard area is larger than the required one.  For
       _STACK_GROWS_DOWN is means change the guard as:
 diff --git a/nptl/cancellation.c b/nptl/cancellation.c
-index 156e63dcf0..bed0383a23 100644
+index 156e63dcf0..cd7aeee71c 100644
 --- a/nptl/cancellation.c
 +++ b/nptl/cancellation.c
 @@ -72,8 +72,8 @@ __syscall_cancel (__syscall_arg_t a1, __syscall_arg_t a2,
@@ -4894,7 +5147,7 @@ index 156e63dcf0..bed0383a23 100644
 -  int r = __internal_syscall_cancel (a1, a2, a3, a4, a5, a6,
 -				     __SYSCALL_CANCEL7_ARG nr);
 +  long int r = __internal_syscall_cancel (a1, a2, a3, a4, a5, a6,
-+					  __SYSCALL_CANCEL7_ARG nr);
++					  __SYSCALL_CANCEL7_ARG7 nr);
    return __glibc_unlikely (INTERNAL_SYSCALL_ERROR_P (r))
  	 ? SYSCALL_ERROR_LABEL (INTERNAL_SYSCALL_ERRNO (r))
  	 : r;
@@ -4934,10 +5187,10 @@ index dbb8fcc754..bb23d3a4bc 100644
  			    PTHREAD_ROBUST_MUTEX_PSHARED (mutex));
  	      /* FIXME This violates the mutex destruction requirements.  See
 diff --git a/nptl/tst-guard1.c b/nptl/tst-guard1.c
-index e3e06df0fc..1c73d3fc93 100644
+index e3e06df0fc..6c2798a2d9 100644
 --- a/nptl/tst-guard1.c
 +++ b/nptl/tst-guard1.c
-@@ -21,6 +21,7 @@
+@@ -21,12 +21,14 @@
  #include <setjmp.h>
  #include <stackinfo.h>
  #include <stdio.h>
@@ -4945,7 +5198,14 @@ index e3e06df0fc..1c73d3fc93 100644
  #include <support/check.h>
  #include <support/test-driver.h>
  #include <support/xsignal.h>
-@@ -202,7 +203,7 @@ tf (void *closure)
+ #include <support/xthread.h>
+ #include <support/xunistd.h>
+ #include <sys/mman.h>
++#include <sys/param.h>
+ #include <stdlib.h>
+ 
+ static long int pagesz;
+@@ -202,7 +204,7 @@ tf (void *closure)
  
  /* Test 1: caller provided stack without guard.  */
  static void
@@ -4954,7 +5214,7 @@ index e3e06df0fc..1c73d3fc93 100644
  {
    pthread_attr_t attr;
    xpthread_attr_init (&attr);
-@@ -227,7 +228,7 @@ do_test1 (void)
+@@ -227,7 +229,7 @@ do_test1 (void)
  
  /* Test 2: same as 1., but with a guard area.  */
  static void
@@ -4963,7 +5223,7 @@ index e3e06df0fc..1c73d3fc93 100644
  {
    pthread_attr_t attr;
    xpthread_attr_init (&attr);
-@@ -250,18 +251,9 @@ do_test2 (void)
+@@ -250,18 +252,9 @@ do_test2 (void)
    xmunmap (stack, stacksize);
  }
  
@@ -4984,7 +5244,7 @@ index e3e06df0fc..1c73d3fc93 100644
  {
    pthread_attr_t attr;
    xpthread_attr_init (&attr);
-@@ -277,9 +269,18 @@ do_test4 (void)
+@@ -277,9 +270,18 @@ do_test4 (void)
    xpthread_attr_destroy (&attr);
  }
  
@@ -5004,7 +5264,7 @@ index e3e06df0fc..1c73d3fc93 100644
  {
    pthread_attr_t attr;
    xpthread_attr_init (&attr);
-@@ -299,7 +300,7 @@ do_test5 (void)
+@@ -299,7 +301,7 @@ do_test5 (void)
     test 3, but with a larger guard area.  The pthread_create will need to
     increase the guard area.  */
  static void
@@ -5013,7 +5273,7 @@ index e3e06df0fc..1c73d3fc93 100644
  {
    pthread_attr_t attr;
    xpthread_attr_init (&attr);
-@@ -320,7 +321,7 @@ do_test6 (void)
+@@ -320,13 +322,151 @@ do_test6 (void)
     pthread_create should use the cached stack from previous tests, but it
     would require to reduce the guard area.  */
  static void
@@ -5022,12 +5282,159 @@ index e3e06df0fc..1c73d3fc93 100644
  {
    pthread_t t = xpthread_create (NULL, tf, NULL);
    void *status = xpthread_join (t);
-@@ -346,21 +347,40 @@ do_test (void)
+   TEST_VERIFY (status == 0);
+ }
+ 
++/* Number of stack pages next to the guard area that tf_resize checks, it
++   should cover the difference between the guards used by the tests.  */
++enum { RESIZE_PAGES = 4 };
++
++/* Return the N-th stack page starting from the guard area.  */
++static char *
++get_stack_page (const struct stack_t *s, size_t n)
++{
++#if _STACK_GROWS_DOWN
++  return s->stack + n * pagesz;
++#elif _STACK_GROWS_UP
++  return s->stack + s->stacksize - (n + 1) * pagesz;
++#endif
++}
++
++/* Stack page locked by tf_resize.  */
++static char *locked_page;
++
++static void *
++tf_resize (void *closure)
++{
++  bool *lock = closure;
++
++  tf (NULL);
++
++  struct stack_t s = get_current_stack_info ();
++  for (size_t i = 0; i < RESIZE_PAGES; i++)
++    TEST_COMPARE (try_read_write_buf (get_stack_page (&s, i)), true);
++
++  /* The page is kept locked on the cached stack, so MADV_GUARD_INSTALL fails
++     for a larger guard.  */
++  if (*lock)
++    {
++      locked_page = get_stack_page (&s, 1);
++      if (mlock (locked_page, pagesz) != 0)
++	FAIL ("mlock (%p): %m", locked_page);
++    }
++
++  /* Return the start of the allocated block, which does not depend on the
++     guard size.  */
++#if _STACK_GROWS_DOWN
++  return s.stack - s.guardsize;
++#elif _STACK_GROWS_UP
++  return s.stack;
++#endif
++}
++
++/* Create a thread where the stack and guard add up to TOTAL bytes, so calls
++   with the same TOTAL use the same cached stack.  */
++static void *
++run_resize (size_t total, size_t guardsize, bool lock)
++{
++  pthread_attr_t attr;
++  xpthread_attr_init (&attr);
++  struct thread_args_t args =
++    {
++      .stacksize = total - guardsize,
++      .guardsize = guardsize
++    };
++  set_thread_args (&attr, &args);
++
++  void *block = xpthread_join (xpthread_create (&attr, tf_resize, &lock));
++
++  xpthread_attr_destroy (&attr);
++  return block;
++}
++
++/* Unlock the page locked by tf_resize, so the tests run without fork do not
++   add up locked pages over RLIMIT_MEMLOCK.  */
++static void
++unlock_page (void)
++{
++  if (munlock (locked_page, pagesz) != 0)
++    FAIL ("munlock (%p): %m", locked_page);
++}
++
++static size_t
++get_min_guardsize (void)
++{
++  return MAX (pagesz, ARCH_MIN_GUARD_SIZE);
++}
++
++static size_t
++get_resize_total (void)
++{
++  return support_small_thread_stack_size () + get_min_guardsize ()
++	 + RESIZE_PAGES * pagesz;
++}
++
++/* Test 8: increase the guard area over a locked page, where
++   MADV_GUARD_INSTALL fails, and then decrease it.  */
++static void
++do_test8 (void *closure)
++{
++  size_t total = get_resize_total ();
++  size_t guardsize = get_min_guardsize ();
++
++  void *block = run_resize (total, guardsize + pagesz, true);
++  TEST_VERIFY (run_resize (total, guardsize + RESIZE_PAGES * pagesz, false)
++	       == block);
++  TEST_VERIFY (run_resize (total, guardsize, false) == block);
++  unlock_page ();
++}
++
++/* Test 9: same as 8., but without an initial guard area.  The
++   MADV_GUARD_INSTALL still sets the pages before the locked one.  */
++static void
++do_test9 (void *closure)
++{
++  size_t total = get_resize_total ();
++  size_t guardsize = get_min_guardsize ();
++
++  void *block = run_resize (total, 0, true);
++  TEST_VERIFY (run_resize (total, guardsize + RESIZE_PAGES * pagesz, false)
++	       == block);
++  TEST_VERIFY (run_resize (total, 0, false) == block);
++  unlock_page ();
++}
++
++/* Test 10: same as 8., but MADV_GUARD_INSTALL fails on another stack.  */
++static void
++do_test10 (void *closure)
++{
++  size_t total = get_resize_total ();
++  size_t guardsize = get_min_guardsize ();
++
++  void *block = run_resize (total, guardsize + pagesz, false);
++
++  size_t other_total = total + pagesz;
++  run_resize (other_total, 0, true);
++  run_resize (other_total, guardsize + RESIZE_PAGES * pagesz, false);
++  unlock_page ();
++
++  TEST_VERIFY (run_resize (total, guardsize + RESIZE_PAGES * pagesz, false)
++	       == block);
++  TEST_VERIFY (run_resize (total, guardsize, false) == block);
++}
++
+ static int
+ do_test (void)
+ {
+@@ -346,21 +486,60 @@ do_test (void)
  
    static const struct {
      const char *descr;
 -    void (*test)(void);
 +    void (*test) (void *);
++    /* The test locks a stack page to make MADV_GUARD_INSTALL fail, so it is
++       skipped if mlock is not allowed.  */
++    bool mlock;
    } tests[] = {
      { "user provided stack without guard", do_test1 },
      { "user provided stack with guard",    do_test2 },
@@ -5045,11 +5452,26 @@ index e3e06df0fc..1c73d3fc93 100644
      { "non default stack and guard sizes", do_test5 },
      { "reused stack with larger guard",    do_test6 },
      { "reused stack with smaller guard",   do_test7 },
++    /* These disable MADV_GUARD_INSTALL for the whole process, so they should
++       be the last ones (BZ 35170).  */
++    { "resize guard over a locked page",   do_test8, true },
++    { "resize no guard over a locked page", do_test9, true },
++    { "resize guard after a failure on another stack", do_test10, true },
    };
  
++  /* mlock might not be allowed, for instance with a RLIMIT_MEMLOCK of 0.  */
++  void *page = xmmap (NULL, pagesz, PROT_READ | PROT_WRITE,
++		      MAP_PRIVATE | MAP_ANONYMOUS, -1);
++  bool mlock_ok = mlock (page, pagesz) == 0;
++  if (!mlock_ok)
++    printf ("warning: mlock failed (%m), skipping the tests that use it\n");
++  xmunmap (page, pagesz);
++
 +  /* Run each test with a clean state.  */
 +  for (int i = 0; i < array_length (tests); i++)
 +    {
++      if (tests[i].mlock && !mlock_ok)
++	continue;
 +      printf ("debug: fork: test%01d: %s\n", i, tests[i].descr);
 +      struct support_capture_subprocess result =
 +	support_capture_subprocess (tests[i].test, NULL);
@@ -5061,6 +5483,8 @@ index e3e06df0fc..1c73d3fc93 100644
 +  /* And now run the same tests along with the thread stack cache.  */
    for (int i = 0; i < array_length (tests); i++)
      {
++      if (tests[i].mlock && !mlock_ok)
++	continue;
        printf ("debug: test%01d: %s\n", i, tests[i].descr);
 -      tests[i].test();
 +      tests[i].test ( NULL);
@@ -14199,6 +14623,43 @@ index 40913c7082..78a2772b2f 100644
  #include <sys/mount.h>
  
  _Static_assert (sizeof (struct mount_attr) == MOUNT_ATTR_SIZE_VER0,
+diff --git a/sysdeps/unix/sysv/linux/tst-pidfd.c b/sysdeps/unix/sysv/linux/tst-pidfd.c
+index f7e0c5d9fa..2e0a7916b9 100644
+--- a/sysdeps/unix/sysv/linux/tst-pidfd.c
++++ b/sysdeps/unix/sysv/linux/tst-pidfd.c
+@@ -29,6 +29,7 @@
+ #include <sys/pidfd.h>
+ #include <sys/wait.h>
+ #include <stdlib.h>
++#include <string.h>
+ #include <unistd.h>
+ 
+ #define REMOTE_PATH "/dev/null"
+@@ -172,14 +173,16 @@ do_test (void)
+   /* Wait for second sigtimedwait.  */
+   support_process_state_wait (pid, support_process_state_sleeping);
+   {
+-    siginfo_t info =
+-      {
+-	.si_signo = SIGUSR2,
+-	.si_errno = EAGAIN,
+-	.si_code = -10,
+-	.si_pid = ppid,
+-	.si_uid = puid
+-      };
++    siginfo_t info;
++    /* For an unknown si_code the kernel requires the siginfo_t bytes past its
++       internal kernel_siginfo_t to be 0, and an initializer that only sets
++       some union members might not clear them.  */
++    memset (&info, 0, sizeof (info));
++    info.si_signo = SIGUSR2;
++    info.si_errno = EAGAIN;
++    info.si_code = -10;
++    info.si_pid = ppid;
++    info.si_uid = puid;
+     TEST_COMPARE (pidfd_send_signal (pidfd, SIGUSR2, &info, 0), 0);
+   }
+ 
 diff --git a/sysdeps/unix/sysv/linux/tst-rseq.c b/sysdeps/unix/sysv/linux/tst-rseq.c
 index 00181cfefb..e83ea2b939 100644
 --- a/sysdeps/unix/sysv/linux/tst-rseq.c
