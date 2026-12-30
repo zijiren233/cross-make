@@ -7,10 +7,10 @@ index 0000000000..d4e33f2df3
 +For the GNU C Library Security Advisories, see the git master branch:
 +https://sourceware.org/git/?p=glibc.git;a=tree;f=advisories;hb=HEAD
 diff --git a/NEWS b/NEWS
-index e271fb2e4d..7fa2d474de 100644
+index e271fb2e4d..c30c3ff4ec 100644
 --- a/NEWS
 +++ b/NEWS
-@@ -5,6 +5,118 @@ See the end for copying conditions.
+@@ -5,6 +5,126 @@ See the end for copying conditions.
  Please send GNU C library bug reports via <https://sourceware.org/bugzilla/>
  using `glibc' in the "product" field.
  
@@ -116,15 +116,23 @@ index e271fb2e4d..7fa2d474de 100644
 +  [35052] math: erfc raises spurious underflow
 +  [35053] math: math: lgammaf@GLIBC_2.23 writes to signgam since 2.43
 +  [35054] nptl: sem_open enables cancelation
++  [35075] nptl: stack leak after failed pthread_create and pthread_join
++    hangs after fork
 +  [35092] localedata: wcrtomb() in CP1255 and CP1258 locales writes 2
 +    bytes, exceeding MB_CUR_MAX==1
 +  [35136] regex: double free after partial realloc failure in
 +    re_copy_regs (CVE-2026-145112)
++  [35137] locale: catopen: Directory traversal via the LANG environment
++    variable (CVE-2026-146837)
 +  [35140] network: Potential buffer overread with crafted DNS response
 +    and RES_NOAAAA (CVE-2026-148716)
 +  [35141] math: AArch64 AdvSIMD powf uses inconsistent tie rounding
 +  [35142] math: AArch64 AdvSIMD pow uses inconsistent tie rounding
 +  [35149] network: Reachable assert after res_nsend in RES_NOAAAA mode
++  [35170] nptl: adjust_stack_prot() leaves stale MADV_GUARD_INSTALL
++    markers when falling back to PROT_NONE, causing SIGSEGV in reused
++    thread stack
++  [35251] libc: sync_file_range ignores the flags argument on mips o32
 +
  Version 2.43
  
@@ -888,6 +896,237 @@ index b8f8a829ca..0000000000
 -  scripts/process-advisories.sh news
 -
 -and copy the content into the NEWS file.
+diff --git a/catgets/Makefile b/catgets/Makefile
+index fbc416731e..dcb88bbedb 100644
+--- a/catgets/Makefile
++++ b/catgets/Makefile
+@@ -33,7 +33,10 @@ others		= gencat
+ install-bin	= gencat
+ extra-objs	= $(gencat-modules:=.o)
+ 
+-tests = tst-catgets
++tests = \
++  tst-catgets \
++  tst-catopen-path-traversal \
++  # tests
+ test-srcs = test-gencat
+ 
+ ifeq ($(run-built-tests),yes)
+@@ -110,6 +113,8 @@ $(objpfx)de/libc.cat: $(objpfx)de.msg $(objpfx)gencat
+ 	$(built-program-cmd-after-env) $@ $<; \
+ 	$(evaluate-test)
+ $(objpfx)tst-catgets.out: $(objpfx)de/libc.cat
++$(objpfx)tst-catopen-path-traversal.out: $(objpfx)de/libc.cat \
++					 $(objpfx)test2.cat
+ 
+ # Generate a non-simple input file.
+ $(objpfx)de.msg: xopen-msg.awk $(..)po/de.po
+diff --git a/catgets/catgets.c b/catgets/catgets.c
+index 9f22d0b105..5c4b38a0a1 100644
+--- a/catgets/catgets.c
++++ b/catgets/catgets.c
+@@ -18,6 +18,7 @@
+ #include <errno.h>
+ #include <locale.h>
+ #include <nl_types.h>
++#include <stdbool.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <unistd.h>
+@@ -26,6 +27,23 @@
+ #include "catgetsinfo.h"
+ 
+ 
++static bool
++valid_env_var (const char *env_var)
++{
++  if (env_var == NULL || *env_var == '\0'
++      || strchr (env_var, '/') != NULL || strcmp (env_var, "..") == 0)
++    return false;
++
++  /* Reject a codeset equal to "..", which %c in NLSPATH would otherwise
++     expand to a parent-directory component.  */
++  const char *codeset = strchr (env_var + 1, '.');
++  if (codeset != NULL && strcmp (codeset + 1, "..") == 0)
++    return false;
++
++  return true;
++}
++
++
+ /* Open the catalog and return a descriptor for the catalog.  */
+ nl_catd
+ catopen (const char *cat_name, int flag)
+@@ -44,8 +62,8 @@ catopen (const char *cat_name, int flag)
+ 	/* Use the LANG environment variable.  */
+ 	env_var = getenv ("LANG");
+ 
+-      if (env_var == NULL || *env_var == '\0'
+-	  || (__libc_enable_secure && strchr (env_var, '/') != NULL))
++      /* Do not allow accessing files outside the dedicated directories.  */
++      if (!valid_env_var (env_var))
+ 	env_var = "C";
+ 
+       nlspath = getenv ("NLSPATH");
+diff --git a/catgets/tst-catopen-path-traversal.c b/catgets/tst-catopen-path-traversal.c
+new file mode 100644
+index 0000000000..bba631f269
+--- /dev/null
++++ b/catgets/tst-catopen-path-traversal.c
+@@ -0,0 +1,153 @@
++/* Test that catopen rejects locale values with path traversal (bug 35137).
++   Copyright (C) 2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <locale.h>
++#include <nl_types.h>
++#include <stdlib.h>
++#include <support/check.h>
++#include <support/support.h>
++#include <support/temp_file.h>
++#include <support/xunistd.h>
++
++static void
++check_rejected (const char *nlspath, const char *lang, const char *cat_name,
++		int flag)
++{
++  TEST_COMPARE (setenv ("NLSPATH", nlspath, 1), 0);
++  if (lang != NULL)
++    TEST_COMPARE (setenv ("LANG", lang, 1), 0);
++
++  nl_catd cd = catopen (cat_name, flag);
++  TEST_VERIFY (cd == (nl_catd) -1);
++  if (cd != (nl_catd) -1)
++    TEST_COMPARE (catclose (cd), 0);
++}
++
++static int
++do_test (void)
++{
++  char *objpfx = xasprintf ("%s/catgets", support_objdir_root);
++  char *nlspath_L = xasprintf ("%s/%%L/%%N.cat", objpfx);
++  char *nlspath_l = xasprintf ("%s/%%l/%%N.cat", objpfx);
++  char *nlspath_de_L = xasprintf ("%s/de/%%L/%%N.cat", objpfx);
++  char *nlspath_de_c = xasprintf ("%s/de/%%c/%%N.cat", objpfx);
++  char *abs_de = xasprintf ("%s/de", objpfx);
++  char *test2_cat = xasprintf ("%s/test2.cat", objpfx);
++
++  /* Verify that a legitimate LANG value loads the expected catalog.  */
++  TEST_COMPARE (setenv ("NLSPATH", nlspath_L, 1), 0);
++  TEST_COMPARE (setenv ("LANG", "de", 1), 0);
++  nl_catd cd = catopen ("libc", 0);
++  TEST_VERIFY_EXIT (cd != (nl_catd) -1);
++  TEST_COMPARE (catclose (cd), 0);
++
++  /* A bare ".." in LANG must be rejected.  Without the fix this resolves
++     to <objpfx>/de/../test2.cat, which is an existing catalog.  */
++  check_rejected (nlspath_de_L, "..", "test2", 0);
++
++  /* A relative path leaving and re-entering the catalog directory must
++     be rejected.  Without the fix this resolves to
++     <objpfx>/de/../de/libc.cat.  */
++  check_rejected (nlspath_de_L, "../de", "libc", 0);
++
++  /* Multiple levels of directory traversal must be rejected.  Without
++     the fix this resolves to <objpfx>/de/../../catgets/de/libc.cat.  */
++  check_rejected (nlspath_de_L, "../../catgets/de", "libc", 0);
++
++  /* A path containing "/.." must be rejected.  Without the fix this
++     resolves to <objpfx>/de/../test2.cat.  */
++  check_rejected (nlspath_L, "de/..", "test2", 0);
++
++  /* Any path separator in LANG must be rejected even without "..".
++     Without the fix this resolves to <objpfx>/./de/libc.cat.  */
++  check_rejected (nlspath_L, "./de", "libc", 0);
++
++  /* An absolute path in LANG must be rejected when NLSPATH starts with %L.
++     Without the fix this resolves to <objpfx>/de/libc.cat.  */
++  check_rejected ("%L/%N.cat", abs_de, "libc", 0);
++
++  /* A codeset equal to ".." must also be rejected so %c cannot traverse
++     into the parent directory.  Without the fix this resolves to
++     <objpfx>/de/../test2.cat.  */
++  check_rejected (nlspath_de_c, "de...", "test2", 0);
++  check_rejected (nlspath_de_c, "....", "test2", 0);
++
++  /* Verify that rejected LANG values fall back to the "C" locale rather
++     than using the untrusted value.  */
++  char *tmpdir = support_create_temp_directory ("tst-catopen-path-traversal-");
++  char *cdir = xasprintf ("%s/C", tmpdir);
++  xmkdir (cdir, 0777);
++  add_temp_file (cdir);
++  char *ccat = xasprintf ("%s/test2.cat", cdir);
++  xsymlink (test2_cat, ccat);
++  add_temp_file (ccat);
++  char *nlspath_tmp = xasprintf ("%s/%%L/%%N.cat", tmpdir);
++
++  static const char *const bad_langs[] = { "..", "../de", "de..." };
++  for (size_t i = 0; i < sizeof (bad_langs) / sizeof (bad_langs[0]); ++i)
++    {
++      TEST_COMPARE (setenv ("NLSPATH", nlspath_tmp, 1), 0);
++      TEST_COMPARE (setenv ("LANG", bad_langs[i], 1), 0);
++      cd = catopen ("test2", 0);
++      TEST_VERIFY (cd != (nl_catd) -1);
++      if (cd != (nl_catd) -1)
++	{
++	  TEST_COMPARE_STRING (catgets (cd, 42, 1, "fallback"),
++			       "Explicitly assigned #2");
++	  TEST_COMPARE (catclose (cd), 0);
++	}
++    }
++
++  free (nlspath_tmp);
++  free (ccat);
++  free (cdir);
++  free (tmpdir);
++
++  /* Verify NL_CAT_LOCALE continues to work with a valid locale, and
++     rejects a slash-prefixed locale name returned by setlocale.  */
++  xsetlocale (LC_MESSAGES, "de_DE.ISO-8859-1");
++  TEST_COMPARE (setenv ("NLSPATH", nlspath_l, 1), 0);
++  cd = catopen ("libc", NL_CAT_LOCALE);
++  TEST_VERIFY_EXIT (cd != (nl_catd) -1);
++  TEST_COMPARE (catclose (cd), 0);
++
++  /* With LOCPATH set (as under "make check"), directory-based locale
++     lookup must accept a leading '/'; without LOCPATH it may fail if
++     only locale-archive is installed.  */
++  if (getenv ("LOCPATH") != NULL)
++    {
++      xsetlocale (LC_MESSAGES, "/de_DE.ISO-8859-1");
++      check_rejected (nlspath_l, NULL, "libc", NL_CAT_LOCALE);
++    }
++  else if (setlocale (LC_MESSAGES, "/de_DE.ISO-8859-1") != NULL)
++    check_rejected (nlspath_l, NULL, "libc", NL_CAT_LOCALE);
++
++  xsetlocale (LC_MESSAGES, "C");
++
++  free (test2_cat);
++  free (abs_de);
++  free (nlspath_de_c);
++  free (nlspath_de_L);
++  free (nlspath_l);
++  free (nlspath_L);
++  free (objpfx);
++
++  return 0;
++}
++
++#include <support/test-driver.c>
 diff --git a/elf/Makefile b/elf/Makefile
 index 01cc51636e..c143ea66dd 100644
 --- a/elf/Makefile
@@ -5524,10 +5763,29 @@ index 9b2eb34b25..e517dfa712 100644
  		  q = LEFT(p);
  		}
 diff --git a/nptl/Makefile b/nptl/Makefile
-index 08b8ba8a31..9f91759c25 100644
+index 08b8ba8a31..daf47d1911 100644
 --- a/nptl/Makefile
 +++ b/nptl/Makefile
-@@ -325,6 +325,7 @@ tests = \
+@@ -286,6 +286,10 @@ tests = \
+   tst-dlsym1 \
+   tst-exec4 \
+   tst-exec5 \
++  tst-fork-detach-join \
++  tst-fork-join \
++  tst-fork-join-2 \
++  tst-fork-stack-reuse \
+   tst-guard1 \
+   tst-initializers1 \
+   tst-initializers1-c11 \
+@@ -315,6 +319,7 @@ tests = \
+   tst-pthread-attr-affinity \
+   tst-pthread-attr-affinity-fail \
+   tst-pthread-attr-sigmask \
++  tst-pthread-create-fail-stack \
+   tst-pthread-defaultattr-free \
+   tst-pthread-gdb-attach \
+   tst-pthread-gdb-attach-static \
+@@ -325,6 +330,7 @@ tests = \
    tst-pthread_exit-nothreads-static \
    tst-pthread_gettid_np \
    tst-robust-fork \
@@ -5535,6 +5793,109 @@ index 08b8ba8a31..9f91759c25 100644
    tst-robustpi1 \
    tst-robustpi2 \
    tst-robustpi3 \
+@@ -632,6 +638,10 @@ CFLAGS-tst-initializers1-gnu11.c += $(CFLAGS-tst-initializers1-<)
+ tst-cancel7-ARGS = --command "exec $(host-test-program-cmd)"
+ tst-cancelx7-ARGS = $(tst-cancel7-ARGS)
+ 
++tst-fork-detach-join-ENV = GLIBC_TUNABLES=glibc.pthread.stack_cache_size=0
++tst-fork-stack-reuse-ENV = GLIBC_TUNABLES=glibc.pthread.stack_cache_size=0
++tst-pthread-create-fail-stack-ENV = GLIBC_TUNABLES=glibc.pthread.stack_cache_size=0
++
+ tst-stack3-ENV = MALLOC_TRACE=$(objpfx)tst-stack3.mtrace \
+ 		 LD_PRELOAD=$(common-objpfx)/malloc/libc_malloc_debug.so
+ $(objpfx)tst-stack3-mem.out: $(objpfx)tst-stack3.out
+diff --git a/nptl/allocatestack.c b/nptl/allocatestack.c
+index d3a9dbd3d2..10739bad30 100644
+--- a/nptl/allocatestack.c
++++ b/nptl/allocatestack.c
+@@ -236,7 +236,12 @@ setup_stack_prot (char *mem, size_t size, struct pthread *pd,
+ }
+ 
+ /* Update the guard area of the thread stack MEM of size SIZE with the new
+-   GUARDISZE.  It uses the method defined by PD stack_mode.  */
++   GUARDSIZE.  It uses the method defined by PD stack_mode.
++
++   Return true if the guard area was updated or if no change was required.
++   Return false if the kernel failed to change it, with errno set by the
++   failed call.  In this case the stack protection is unspecified and the
++   caller should not use the stack.  */
+ static inline bool
+ adjust_stack_prot (char *mem, size_t size, struct pthread *pd,
+ 		   size_t guardsize, size_t pagesize_m1)
+@@ -271,6 +276,14 @@ adjust_stack_prot (char *mem, size_t size, struct pthread *pd,
+ 				ALLOCATE_GUARD_PROT_NONE);
+ 	}
+ 
++      /* The mprotect does not remove the MADV_GUARD_INSTALL markers, and
++	 if the stack is later reused with a smaller guard, the pages given
++	 back to the stack would still fault.  */
++      if (pd->stack_mode == ALLOCATE_GUARD_MADV_GUARD
++	  && __madvise (guard, guardsize, MADV_GUARD_REMOVE) != 0
++	  && pd->guardsize != 0)
++	return false;
++
+       pd->stack_mode = ALLOCATE_GUARD_PROT_NONE;
+       return __mprotect (guard, guardsize, PROT_NONE) == 0;
+     }
+diff --git a/nptl/cancellation.c b/nptl/cancellation.c
+index 4368cb7231..29a9eb940c 100644
+--- a/nptl/cancellation.c
++++ b/nptl/cancellation.c
+@@ -73,7 +73,7 @@ __syscall_cancel (__syscall_arg_t a1, __syscall_arg_t a2,
+ 		  __SYSCALL_CANCEL7_ARG_DEF __syscall_arg_t nr)
+ {
+   long int r = __internal_syscall_cancel (a1, a2, a3, a4, a5, a6,
+-					  __SYSCALL_CANCEL7_ARG nr);
++					  __SYSCALL_CANCEL7_ARG7 nr);
+   return __glibc_unlikely (INTERNAL_SYSCALL_ERROR_P (r))
+ 	 ? SYSCALL_ERROR_LABEL (INTERNAL_SYSCALL_ERRNO (r))
+ 	 : r;
+diff --git a/nptl/pthread_create.c b/nptl/pthread_create.c
+index 6e7e0c6435..d6730b4603 100644
+--- a/nptl/pthread_create.c
++++ b/nptl/pthread_create.c
+@@ -350,19 +350,15 @@ start_thread (void *arg)
+       /* Get the lock the parent locked to force synchronization.  */
+       lll_lock (pd->lock, LLL_PRIVATE);
+ 
+-      /* We have ownership of PD now, for detached threads with setup failure
+-	 we set it as joinable so the creating thread could synchronous join
+-         and free any resource prior return to the pthread_create caller.  */
++      /* We have ownership of PD now.  */
+       setup_failed = pd->setup_failed == 1;
+-      if (setup_failed)
+-	pd->joinstate = THREAD_STATE_JOINABLE;
+ 
+       /* And give it up right away.  */
+       lll_unlock (pd->lock, LLL_PRIVATE);
+ 
+       if (setup_failed)
+-	/* No need to clear the tid here, pthread_create() will join the
+-	   thread prior returning to caller.  */
++	/* pthread_create waits for the kernel to set 'joinstate' to
++	   THREAD_STATE_EXITED when this thread exits, and then frees PD.  */
+ 	goto out;
+     }
+ 
+@@ -884,11 +880,16 @@ __pthread_create_2_1 (pthread_t *newthread, const pthread_attr_t *attr,
+ 	  /* Similar to pthread_join, but since thread creation has failed at
+ 	     startup there is no need to handle all the steps.  */
+ 	  unsigned int state;
+-	  while ((state = atomic_load_relaxed (&pd->joinstate))
+-                 != THREAD_STATE_EXITED)
++	  while ((state = atomic_load_acquire (&pd->joinstate))
++		 != THREAD_STATE_EXITED)
+ 	    __futex_abstimed_wait64 (&pd->joinstate, state, 0, NULL,
+ 				     LLL_SHARED);
+         }
++      else
++	/* State (d) where the clone call failed, and the kernel will never
++	   clear 'joinstate'.  Mark the thread as exited, otherwise the stack
++	   cache treats the stack as in use and never reuses or frees it.  */
++	pd->joinstate = THREAD_STATE_EXITED;
+ 
+       /* State (c) or (d) and we have ownership of PD (see CONCURRENCY
+ 	 NOTES above).  */
 diff --git a/nptl/pthread_mutex_trylock.c b/nptl/pthread_mutex_trylock.c
 index 236b3228dd..e289cfc4c2 100644
 --- a/nptl/pthread_mutex_trylock.c
@@ -5548,6 +5909,702 @@ index 236b3228dd..e289cfc4c2 100644
  		lll_unlock (mutex->__data.__lock,
  			    PTHREAD_ROBUST_MUTEX_PSHARED (mutex));
  	      /* FIXME This violates the mutex destruction requirements.  See
+diff --git a/nptl/tst-fork-detach-join.c b/nptl/tst-fork-detach-join.c
+new file mode 100644
+index 0000000000..66416cc0cc
+--- /dev/null
++++ b/nptl/tst-fork-detach-join.c
+@@ -0,0 +1,106 @@
++/* Check pthread_detach and pthread_join on the parent's threads in the
++   child of fork.
++   Copyright (C) 2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <pthread.h>
++#include <stdbool.h>
++#include <stdio.h>
++#include <sys/wait.h>
++#include <unistd.h>
++#include <support/check.h>
++#include <support/support.h>
++#include <support/xthread.h>
++#include <support/xunistd.h>
++
++enum { nthreads = 4 };
++
++static pthread_barrier_t barrier;
++
++static void *
++blocker (void *closure)
++{
++  /* Wait until the main thread has forked.  */
++  xpthread_barrier_wait (&barrier);
++  return closure;
++}
++
++static void *
++noop (void *closure)
++{
++  return closure;
++}
++
++static void
++do_one_test (bool running, bool join)
++{
++  printf ("info: %s threads, %s\n", running ? "running" : "exited",
++	  join ? "pthread_join" : "pthread_detach");
++
++  pthread_t threads[nthreads];
++  for (int i = 0; i < nthreads; i++)
++    threads[i] = xpthread_create (NULL, running ? blocker : noop, NULL);
++  if (!running)
++    /* The threads are joinable, so their stacks stay in use after they
++       exit.  */
++    support_wait_for_thread_exit ();
++
++  pid_t pid = xfork ();
++  if (pid == 0)
++    {
++      /* The threads do not exist in the child, and fork moved their stacks to
++	 the stack cache.  Although calling pthread_detach or pthread_join on
++	 them is undefined, some programs rely on it working.  The stack cache
++	 size is 0 (see Makefile), so a call that queued a stack again would
++	 unmap the stacks of the threads that follow.  */
++      for (int i = 0; i < nthreads; i++)
++	if (join)
++	  xpthread_join (threads[i]);
++	else
++	  TEST_COMPARE (pthread_detach (threads[i]), 0);
++
++      /* Check that the stack cache is still usable.  */
++      xpthread_join (xpthread_create (NULL, noop, NULL));
++      _exit (0);
++    }
++
++  int status;
++  xwaitpid (pid, &status, 0);
++  TEST_VERIFY (WIFEXITED (status));
++  TEST_COMPARE (WEXITSTATUS (status), 0);
++
++  if (running)
++    xpthread_barrier_wait (&barrier);
++  for (int i = 0; i < nthreads; i++)
++    xpthread_join (threads[i]);
++}
++
++static int
++do_test (void)
++{
++  xpthread_barrier_init (&barrier, NULL, nthreads + 1);
++
++  for (int running = 0; running < 2; running++)
++    for (int join = 0; join < 2; join++)
++      do_one_test (running, join);
++
++  xpthread_barrier_destroy (&barrier);
++
++  return 0;
++}
++
++#include <support/test-driver.c>
+diff --git a/nptl/tst-fork-join-2.c b/nptl/tst-fork-join-2.c
+new file mode 100644
+index 0000000000..bd524563bd
+--- /dev/null
++++ b/nptl/tst-fork-join-2.c
+@@ -0,0 +1,65 @@
++/* Check that the forking thread can be joined after a single-threaded fork.
++   Copyright (C) 2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <pthread.h>
++#include <sys/wait.h>
++#include <support/check.h>
++#include <support/xthread.h>
++#include <support/xunistd.h>
++
++static pthread_t main_thread;
++static pthread_t forker_thread;
++
++static void *
++joiner (void *ignored)
++{
++  TEST_VERIFY (xpthread_join (forker_thread) == &forker_thread);
++  return NULL;
++}
++
++static void *
++forker (void *ignored)
++{
++  forker_thread = pthread_self ();
++  TEST_VERIFY (xpthread_join (main_thread) == &main_thread);
++  /* The process is now single-threaded.  */
++  pid_t pid = xfork ();
++  if (pid == 0)
++    {
++      /* After single-threaded fork, calling pthread_create is defined
++	 according to POSIX.  */
++      xpthread_create (NULL, joiner, NULL);
++      pthread_exit (&forker_thread);
++    }
++  int status;
++  TEST_COMPARE (xwaitpid (pid, &status, 0), pid);
++  TEST_VERIFY (WIFEXITED (status));
++  TEST_COMPARE (WEXITSTATUS (status), 0);
++  return NULL;
++}
++
++static int
++do_test (void)
++{
++  main_thread = pthread_self ();
++  xpthread_create (NULL, forker, NULL);
++  pthread_exit (&main_thread);
++  return 0;
++}
++
++#include <support/test-driver.c>
+diff --git a/nptl/tst-fork-join.c b/nptl/tst-fork-join.c
+new file mode 100644
+index 0000000000..ff7d518ec9
+--- /dev/null
++++ b/nptl/tst-fork-join.c
+@@ -0,0 +1,66 @@
++/* Check that the forking thread can be joined in the child of fork.
++   Copyright (C) 2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <pthread.h>
++#include <stdlib.h>
++#include <sys/wait.h>
++#include <support/check.h>
++#include <support/xthread.h>
++#include <support/xunistd.h>
++
++static pthread_t forker;
++
++static void *
++joiner (void *closure)
++{
++  void *ret = xpthread_join (forker);
++  TEST_VERIFY (ret == closure);
++  exit (0);
++}
++
++static void *
++forker_thread (void *closure)
++{
++  pid_t pid = xfork ();
++  if (pid == 0)
++    {
++      /* Fork from a thread other than the main one.  In a previous
++	 implementation, __libc_start_call_main set 'joinstate' itself when
++	 the main thread called pthread_exit, so a join on the main thread
++	 did not depend on the kernel and would not trigger the bug.  */
++      forker = pthread_self ();
++      xpthread_create (NULL, joiner, closure);
++      return closure;
++    }
++
++  int status;
++  xwaitpid (pid, &status, 0);
++  TEST_VERIFY (WIFEXITED (status));
++  TEST_COMPARE (WEXITSTATUS (status), 0);
++  return NULL;
++}
++
++static int
++do_test (void)
++{
++  int value;
++  xpthread_join (xpthread_create (NULL, forker_thread, &value));
++  return 0;
++}
++
++#include <support/test-driver.c>
+diff --git a/nptl/tst-fork-stack-reuse.c b/nptl/tst-fork-stack-reuse.c
+new file mode 100644
+index 0000000000..62754e014b
+--- /dev/null
++++ b/nptl/tst-fork-stack-reuse.c
+@@ -0,0 +1,105 @@
++/* Check that the child of fork frees the stacks of the other threads.
++   Copyright (C) 2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <errno.h>
++#include <pthread.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <sys/mman.h>
++#include <sys/wait.h>
++#include <unistd.h>
++#include <support/check.h>
++#include <support/xthread.h>
++#include <support/xunistd.h>
++
++static pthread_barrier_t barrier;
++
++/* The address of an object on the stack of the blocker thread.  */
++static void *blocker_object;
++
++static void *
++blocker (void *closure)
++{
++  char object;
++  blocker_object = &object;
++  /* Signal that the thread is running.  */
++  xpthread_barrier_wait (&barrier);
++  /* Wait until the main thread has forked.  */
++  xpthread_barrier_wait (&barrier);
++  return NULL;
++}
++
++static void *
++noop (void *closure)
++{
++  return NULL;
++}
++
++static bool
++page_mapped (void *page, size_t pagesize)
++{
++  void *p = mmap (page, pagesize, PROT_NONE,
++		  MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
++  if (p == MAP_FAILED)
++    {
++      TEST_COMPARE (errno, EEXIST);
++      return true;
++    }
++  xmunmap (p, pagesize);
++  /* Kernels without MAP_FIXED_NOREPLACE take PAGE as a hint and map
++     elsewhere if it is in use.  */
++  return p != page;
++}
++
++static int
++do_test (void)
++{
++  xpthread_barrier_init (&barrier, NULL, 2);
++  pthread_t thr = xpthread_create (NULL, blocker, NULL);
++  xpthread_barrier_wait (&barrier);
++
++  /* The page of an object on the stack of THR, which works for either
++     direction of stack growth.  */
++  uintptr_t pagesize = sysconf (_SC_PAGESIZE);
++  void *page = (void *) ((uintptr_t) blocker_object & -pagesize);
++  TEST_VERIFY_EXIT (page_mapped (page, pagesize));
++
++  pid_t pid = xfork ();
++  if (pid == 0)
++    {
++      /* THR does not exist in the child, so its stack is unused.  The
++	 stack cache size is 0 (see Makefile), so releasing the stack of
++	 a new thread also returns the stack of THR to the kernel.  */
++      xpthread_join (xpthread_create (NULL, noop, NULL));
++      TEST_VERIFY (!page_mapped (page, pagesize));
++      _exit (0);
++    }
++
++  int status;
++  xwaitpid (pid, &status, 0);
++  TEST_VERIFY (WIFEXITED (status));
++  TEST_COMPARE (WEXITSTATUS (status), 0);
++
++  xpthread_barrier_wait (&barrier);
++  xpthread_join (thr);
++  xpthread_barrier_destroy (&barrier);
++
++  return 0;
++}
++
++#include <support/test-driver.c>
+diff --git a/nptl/tst-guard1.c b/nptl/tst-guard1.c
+index b97ad23de4..f62878323d 100644
+--- a/nptl/tst-guard1.c
++++ b/nptl/tst-guard1.c
+@@ -29,6 +29,7 @@
+ #include <support/xunistd.h>
+ #include <support/check_mem_access.h>
+ #include <sys/mman.h>
++#include <sys/param.h>
+ #include <stdlib.h>
+ 
+ static long int pagesz;
+@@ -296,6 +297,144 @@ do_test7 (void *closure)
+   TEST_VERIFY (status == 0);
+ }
+ 
++/* Number of stack pages next to the guard area that tf_resize checks, it
++   should cover the difference between the guards used by the tests.  */
++enum { RESIZE_PAGES = 4 };
++
++/* Return the N-th stack page starting from the guard area.  */
++static char *
++get_stack_page (const struct stack_t *s, size_t n)
++{
++#if _STACK_GROWS_DOWN
++  return s->stack + n * pagesz;
++#elif _STACK_GROWS_UP
++  return s->stack + s->stacksize - (n + 1) * pagesz;
++#endif
++}
++
++/* Stack page locked by tf_resize.  */
++static char *locked_page;
++
++static void *
++tf_resize (void *closure)
++{
++  bool *lock = closure;
++
++  tf (NULL);
++
++  struct stack_t s = get_current_stack_info ();
++  for (size_t i = 0; i < RESIZE_PAGES; i++)
++    TEST_COMPARE (try_read_write_buf (get_stack_page (&s, i)), true);
++
++  /* The page is kept locked on the cached stack, so MADV_GUARD_INSTALL fails
++     for a larger guard.  */
++  if (*lock)
++    {
++      locked_page = get_stack_page (&s, 1);
++      if (mlock (locked_page, pagesz) != 0)
++	FAIL ("mlock (%p): %m", locked_page);
++    }
++
++  /* Return the start of the allocated block, which does not depend on the
++     guard size.  */
++#if _STACK_GROWS_DOWN
++  return s.stack - s.guardsize;
++#elif _STACK_GROWS_UP
++  return s.stack;
++#endif
++}
++
++/* Create a thread where the stack and guard add up to TOTAL bytes, so calls
++   with the same TOTAL use the same cached stack.  */
++static void *
++run_resize (size_t total, size_t guardsize, bool lock)
++{
++  pthread_attr_t attr;
++  xpthread_attr_init (&attr);
++  struct thread_args_t args =
++    {
++      .stacksize = total - guardsize,
++      .guardsize = guardsize
++    };
++  set_thread_args (&attr, &args);
++
++  void *block = xpthread_join (xpthread_create (&attr, tf_resize, &lock));
++
++  xpthread_attr_destroy (&attr);
++  return block;
++}
++
++/* Unlock the page locked by tf_resize, so the tests run without fork do not
++   add up locked pages over RLIMIT_MEMLOCK.  */
++static void
++unlock_page (void)
++{
++  if (munlock (locked_page, pagesz) != 0)
++    FAIL ("munlock (%p): %m", locked_page);
++}
++
++static size_t
++get_min_guardsize (void)
++{
++  return MAX (pagesz, ARCH_MIN_GUARD_SIZE);
++}
++
++static size_t
++get_resize_total (void)
++{
++  return support_small_thread_stack_size () + get_min_guardsize ()
++	 + RESIZE_PAGES * pagesz;
++}
++
++/* Test 8: increase the guard area over a locked page, where
++   MADV_GUARD_INSTALL fails, and then decrease it.  */
++static void
++do_test8 (void *closure)
++{
++  size_t total = get_resize_total ();
++  size_t guardsize = get_min_guardsize ();
++
++  void *block = run_resize (total, guardsize + pagesz, true);
++  TEST_VERIFY (run_resize (total, guardsize + RESIZE_PAGES * pagesz, false)
++	       == block);
++  TEST_VERIFY (run_resize (total, guardsize, false) == block);
++  unlock_page ();
++}
++
++/* Test 9: same as 8., but without an initial guard area.  The
++   MADV_GUARD_INSTALL still sets the pages before the locked one.  */
++static void
++do_test9 (void *closure)
++{
++  size_t total = get_resize_total ();
++  size_t guardsize = get_min_guardsize ();
++
++  void *block = run_resize (total, 0, true);
++  TEST_VERIFY (run_resize (total, guardsize + RESIZE_PAGES * pagesz, false)
++	       == block);
++  TEST_VERIFY (run_resize (total, 0, false) == block);
++  unlock_page ();
++}
++
++/* Test 10: same as 8., but MADV_GUARD_INSTALL fails on another stack.  */
++static void
++do_test10 (void *closure)
++{
++  size_t total = get_resize_total ();
++  size_t guardsize = get_min_guardsize ();
++
++  void *block = run_resize (total, guardsize + pagesz, false);
++
++  size_t other_total = total + pagesz;
++  run_resize (other_total, 0, true);
++  run_resize (other_total, guardsize + RESIZE_PAGES * pagesz, false);
++  unlock_page ();
++
++  TEST_VERIFY (run_resize (total, guardsize + RESIZE_PAGES * pagesz, false)
++	       == block);
++  TEST_VERIFY (run_resize (total, guardsize, false) == block);
++}
++
+ static int
+ do_test (void)
+ {
+@@ -304,6 +443,9 @@ do_test (void)
+   static const struct {
+     const char *descr;
+     void (*test) (void *);
++    /* The test locks a stack page to make MADV_GUARD_INSTALL fail, so it is
++       skipped if mlock is not allowed.  */
++    bool mlock;
+   } tests[] = {
+     { "user provided stack without guard", do_test1 },
+     { "user provided stack with guard",    do_test2 },
+@@ -319,11 +461,26 @@ do_test (void)
+     { "non default stack and guard sizes", do_test5 },
+     { "reused stack with larger guard",    do_test6 },
+     { "reused stack with smaller guard",   do_test7 },
++    /* These disable MADV_GUARD_INSTALL for the whole process, so they should
++       be the last ones (BZ 35170).  */
++    { "resize guard over a locked page",   do_test8, true },
++    { "resize no guard over a locked page", do_test9, true },
++    { "resize guard after a failure on another stack", do_test10, true },
+   };
+ 
++  /* mlock might not be allowed, for instance with a RLIMIT_MEMLOCK of 0.  */
++  void *page = xmmap (NULL, pagesz, PROT_READ | PROT_WRITE,
++		      MAP_PRIVATE | MAP_ANONYMOUS, -1);
++  bool mlock_ok = mlock (page, pagesz) == 0;
++  if (!mlock_ok)
++    printf ("warning: mlock failed (%m), skipping the tests that use it\n");
++  xmunmap (page, pagesz);
++
+   /* Run each test with a clean state.  */
+   for (int i = 0; i < array_length (tests); i++)
+     {
++      if (tests[i].mlock && !mlock_ok)
++	continue;
+       printf ("debug: fork: test%01d: %s\n", i, tests[i].descr);
+       struct support_capture_subprocess result =
+ 	support_capture_subprocess (tests[i].test, NULL);
+@@ -335,6 +492,8 @@ do_test (void)
+   /* And now run the same tests along with the thread stack cache.  */
+   for (int i = 0; i < array_length (tests); i++)
+     {
++      if (tests[i].mlock && !mlock_ok)
++	continue;
+       printf ("debug: test%01d: %s\n", i, tests[i].descr);
+       tests[i].test ( NULL);
+     }
+diff --git a/nptl/tst-pthread-create-fail-stack.c b/nptl/tst-pthread-create-fail-stack.c
+new file mode 100644
+index 0000000000..00ef46d434
+--- /dev/null
++++ b/nptl/tst-pthread-create-fail-stack.c
+@@ -0,0 +1,121 @@
++/* Check that the stack of a failed pthread_create is freed.
++   Copyright (C) 2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <errno.h>
++#include <pthread.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <sys/resource.h>
++#include <support/check.h>
++#include <support/support.h>
++#include <support/xstdio.h>
++#include <support/xthread.h>
++
++enum
++{
++  stack_size = 1024 * 1024,
++  attempts = 16
++};
++
++static void *
++noop (void *closure)
++{
++  return NULL;
++}
++
++/* Return the size of the address space of the process, in bytes.  Use
++   /proc/self/maps instead of /proc/self/statm, since qemu-user emulates
++   only the former for the guest process.  */
++static size_t
++mapped_size (void)
++{
++  FILE *f = xfopen ("/proc/self/maps", "r");
++  size_t total = 0;
++  char *line = NULL;
++  size_t len = 0;
++  while (xgetline (&line, &len, f) > 0)
++    {
++      size_t start, end;
++      TEST_COMPARE (sscanf (line, "%zx-%zx", &start, &end), 2);
++      total += end - start;
++    }
++  free (line);
++  xfclose (f);
++  return total;
++}
++
++static int
++do_test (void)
++{
++  support_need_proc ("Reads /proc/self/maps.");
++
++  pthread_attr_t attr;
++  xpthread_attr_init (&attr);
++  xpthread_attr_setstacksize (&attr, stack_size);
++
++  /* Do the allocations of the first thread creation and the first mapped_size
++     call before the baseline.  */
++  xpthread_join (xpthread_create (&attr, noop, NULL));
++
++  mapped_size ();
++
++  /* Make clone fail with EAGAIN.  The process count of the user is at
++     least 2 (this test and the test driver).  */
++  struct rlimit orig;
++  if (getrlimit (RLIMIT_NPROC, &orig) != 0)
++    FAIL_EXIT1 ("getrlimit (RLIMIT_NPROC): %m");
++  struct rlimit one = { .rlim_cur = 1, .rlim_max = orig.rlim_max };
++  if (setrlimit (RLIMIT_NPROC, &one) != 0)
++    FAIL_UNSUPPORTED ("setrlimit (RLIMIT_NPROC): %m");
++
++  size_t before = mapped_size ();
++  int ret = 0;
++  for (int i = 0; i < attempts; i++)
++    {
++      pthread_t thr;
++      ret = pthread_create (&thr, &attr, noop, NULL);
++      if (ret == 0)
++	{
++	  xpthread_join (thr);
++	  break;
++	}
++    }
++  size_t after = mapped_size ();
++
++  if (setrlimit (RLIMIT_NPROC, &orig) != 0)
++    FAIL_EXIT1 ("setrlimit (RLIMIT_NPROC): %m");
++
++  if (ret == 0)
++    FAIL_UNSUPPORTED ("RLIMIT_NPROC does not limit thread creation"
++		      " (privileged process?)");
++  TEST_COMPARE (ret, EAGAIN);
++
++  /* The stack cache size is 0, so each failed pthread_create must return its
++     stack to the kernel and the size should not change.  The margin of one
++     stack allows for unrelated allocations, while a single leaked stack is
++     enough to fail the test.  */
++  printf ("info: address space size before: %zu, after: %zu\n",
++	  before, after);
++  TEST_VERIFY (after < before + stack_size);
++
++  xpthread_attr_destroy (&attr);
++
++  return 0;
++}
++
++#include <support/test-driver.c>
 diff --git a/nptl/tst-robust-trylock-notrecoverable.c b/nptl/tst-robust-trylock-notrecoverable.c
 new file mode 100644
 index 0000000000..efc2e7804f
@@ -19217,6 +20274,71 @@ index 9b81d48816..fb73dea063 100644
  #ifdef __USE_MISC
  # define	pseudo_AF_XTP	PF_XTP
  #endif
+diff --git a/sysdeps/nptl/_Fork.c b/sysdeps/nptl/_Fork.c
+index 907b3fef87..f7bef59308 100644
+--- a/sysdeps/nptl/_Fork.c
++++ b/sysdeps/nptl/_Fork.c
+@@ -51,6 +51,13 @@ _Fork (void)
+       self->robust_head.list = &self->robust_head;
+       INTERNAL_SYSCALL_CALL (set_robust_list, &self->robust_head,
+ 			     sizeof (struct robust_list_head));
++
++      /* While arch_fork sets self->tid (CLONE_CHILD_SETTID) and also
++	 registers it as the address the kernel clears when the thread exits
++	 (CLONE_CHILD_CLEARTID), pthread_join and the stack cache use
++	 'joinstate' instead, as set up by create_thread and __tls_init_tp.  */
++      INTERNAL_SYSCALL_CALL (set_tid_address, &self->joinstate);
++
+       call_function_static_weak (__getrandom_fork_subprocess);
+     }
+ 
+diff --git a/sysdeps/nptl/fork.h b/sysdeps/nptl/fork.h
+index c09e57c5ab..a1dc7f7ef0 100644
+--- a/sysdeps/nptl/fork.h
++++ b/sysdeps/nptl/fork.h
+@@ -107,6 +107,15 @@ reclaim_stacks (void)
+ 	{
+ 	  /* This marks the stack as free.  */
+ 	  curp->tid = 0;
++	  curp->joinstate = THREAD_STATE_EXITED;
++
++	  /* The stack is moved to the cache below, so mark the TCB as freed.
++	     Otherwise a pthread_join or pthread_detach on the thread in the
++	     child calls __nptl_free_tcb, which queues the stack a second
++	     time and makes __nptl_free_stacks unmap the stacks of other
++	     threads that the child may still pass to pthread_join or
++	     pthread_detach.  */
++	  curp->cancelhandling |= TERMINATED_BITMASK;
+ 
+ 	  /* Account for the size of the stack.  */
+ 	  GL (dl_stack_cache_actsize) += curp->stackblock_size;
+diff --git a/sysdeps/nptl/libc_start_call_main.h b/sysdeps/nptl/libc_start_call_main.h
+index 4cbcfc3ffe..858e5b2d62 100644
+--- a/sysdeps/nptl/libc_start_call_main.h
++++ b/sysdeps/nptl/libc_start_call_main.h
+@@ -18,7 +18,6 @@
+ 
+ #include <atomic.h>
+ #include <pthreadP.h>
+-#include <futex-internal.h>
+ 
+ _Noreturn static void
+ __libc_start_call_main (int (*main) (int, char **, char ** MAIN_AUXVEC_DECL),
+@@ -66,14 +65,6 @@ __libc_start_call_main (int (*main) (int, char **, char ** MAIN_AUXVEC_DECL),
+       /* One less thread.  Decrement the counter.  If it is zero we
+          terminate the entire process.  */
+       result = 0;
+-
+-      /* For the case a thread is waiting for the main thread to finish.  */
+-      internal_sigset_t set;
+-      internal_signal_block_all (&set);
+-      struct pthread *self = THREAD_SELF;
+-      atomic_store_release (&self->joinstate, THREAD_STATE_EXITED);
+-      futex_wake (&self->joinstate, 1, FUTEX_SHARED);
+-
+       if (atomic_fetch_add_relaxed (&__nptl_nthreads, -1) != 1)
+         /* Not much left to do but to exit the thread, not the process.  */
+ 	while (1)
 diff --git a/sysdeps/powerpc/Makefile b/sysdeps/powerpc/Makefile
 index 5cdb64f29b..ba78637930 100644
 --- a/sysdeps/powerpc/Makefile
@@ -21279,6 +22401,43 @@ index 8e3ffbd56f..84dcd448d4 100644
  #include <sys/mount.h>
  
  _Static_assert (sizeof (struct mount_attr) == MOUNT_ATTR_SIZE_VER0,
+diff --git a/sysdeps/unix/sysv/linux/tst-pidfd.c b/sysdeps/unix/sysv/linux/tst-pidfd.c
+index d50e36b18a..e84b8bb349 100644
+--- a/sysdeps/unix/sysv/linux/tst-pidfd.c
++++ b/sysdeps/unix/sysv/linux/tst-pidfd.c
+@@ -30,6 +30,7 @@
+ #include <sys/pidfd.h>
+ #include <sys/wait.h>
+ #include <stdlib.h>
++#include <string.h>
+ #include <unistd.h>
+ 
+ #define REMOTE_PATH "/dev/null"
+@@ -210,14 +211,16 @@ do_test (void)
+   /* Wait for second sigtimedwait.  */
+   support_process_state_wait (pid, support_process_state_sleeping);
+   {
+-    siginfo_t info =
+-      {
+-	.si_signo = SIGUSR2,
+-	.si_errno = EAGAIN,
+-	.si_code = -10,
+-	.si_pid = ppid,
+-	.si_uid = puid
+-      };
++    siginfo_t info;
++    /* For an unknown si_code the kernel requires the siginfo_t bytes past its
++       internal kernel_siginfo_t to be 0, and an initializer that only sets
++       some union members might not clear them.  */
++    memset (&info, 0, sizeof (info));
++    info.si_signo = SIGUSR2;
++    info.si_errno = EAGAIN;
++    info.si_code = -10;
++    info.si_pid = ppid;
++    info.si_uid = puid;
+     TEST_COMPARE (pidfd_send_signal (pidfd, SIGUSR2, &info, 0), 0);
+   }
+ 
 diff --git a/sysdeps/unix/sysv/linux/tst-rseq.c b/sysdeps/unix/sysv/linux/tst-rseq.c
 index 11371dc6c5..ba93d390f4 100644
 --- a/sysdeps/unix/sysv/linux/tst-rseq.c

@@ -20,10 +20,10 @@ index d0108d2caa..aa547a443f 100644
  $(common-objdir):$(subst $(empty) ,:,$(patsubst ../$(subdir),.,$(rpath-dirs:%=$(common-objpfx)%)))
  else  # build-static
 diff --git a/NEWS b/NEWS
-index b11422b060..37b4ee20ab 100644
+index b11422b060..b82c1cb8f9 100644
 --- a/NEWS
 +++ b/NEWS
-@@ -5,6 +5,163 @@ See the end for copying conditions.
+@@ -5,6 +5,166 @@ See the end for copying conditions.
  Please send GNU C library bug reports via <https://sourceware.org/bugzilla/>
  using `glibc' in the "product" field.
  
@@ -178,11 +178,14 @@ index b11422b060..37b4ee20ab 100644
 +    bytes, exceeding MB_CUR_MAX==1
 +  [35136] regex: double free after partial realloc failure in
 +    re_copy_regs (CVE-2026-145112)
++  [35137] locale: catopen: Directory traversal via the LANG environment
++    variable (CVE-2026-146837)
 +  [35140] network: Potential buffer overread with crafted DNS response
 +    and RES_NOAAAA (CVE-2026-148716)
 +  [35141] math: AArch64 AdvSIMD powf uses inconsistent tie rounding
 +  [35142] math: AArch64 AdvSIMD pow uses inconsistent tie rounding
 +  [35149] network: Reachable assert after res_nsend in RES_NOAAAA mode
++  [35251] libc: sync_file_range ignores the flags argument on mips o32
 +
  Version 2.41
  
@@ -770,6 +773,237 @@ index 7b1ac46a39..2fcb2fabf8 100644
  0x1.bcb6129b5ff2bp8
  -0x1.63057386325ebp9
  0x1.62f1d7dc4e8bfp9
+diff --git a/catgets/Makefile b/catgets/Makefile
+index 05229127b7..b6b39b71d2 100644
+--- a/catgets/Makefile
++++ b/catgets/Makefile
+@@ -33,7 +33,10 @@ others		= gencat
+ install-bin	= gencat
+ extra-objs	= $(gencat-modules:=.o)
+ 
+-tests = tst-catgets
++tests = \
++  tst-catgets \
++  tst-catopen-path-traversal \
++  # tests
+ test-srcs = test-gencat
+ 
+ ifeq ($(run-built-tests),yes)
+@@ -110,6 +113,8 @@ $(objpfx)de/libc.cat: $(objpfx)de.msg $(objpfx)gencat
+ 	$(built-program-cmd-after-env) $@ $<; \
+ 	$(evaluate-test)
+ $(objpfx)tst-catgets.out: $(objpfx)de/libc.cat
++$(objpfx)tst-catopen-path-traversal.out: $(objpfx)de/libc.cat \
++					 $(objpfx)test2.cat
+ 
+ # Generate a non-simple input file.
+ $(objpfx)de.msg: xopen-msg.awk $(..)po/de.po
+diff --git a/catgets/catgets.c b/catgets/catgets.c
+index 3be5d6cb24..08d7dcbf65 100644
+--- a/catgets/catgets.c
++++ b/catgets/catgets.c
+@@ -18,6 +18,7 @@
+ #include <errno.h>
+ #include <locale.h>
+ #include <nl_types.h>
++#include <stdbool.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <unistd.h>
+@@ -26,6 +27,23 @@
+ #include "catgetsinfo.h"
+ 
+ 
++static bool
++valid_env_var (const char *env_var)
++{
++  if (env_var == NULL || *env_var == '\0'
++      || strchr (env_var, '/') != NULL || strcmp (env_var, "..") == 0)
++    return false;
++
++  /* Reject a codeset equal to "..", which %c in NLSPATH would otherwise
++     expand to a parent-directory component.  */
++  const char *codeset = strchr (env_var + 1, '.');
++  if (codeset != NULL && strcmp (codeset + 1, "..") == 0)
++    return false;
++
++  return true;
++}
++
++
+ /* Open the catalog and return a descriptor for the catalog.  */
+ nl_catd
+ catopen (const char *cat_name, int flag)
+@@ -44,8 +62,8 @@ catopen (const char *cat_name, int flag)
+ 	/* Use the LANG environment variable.  */
+ 	env_var = getenv ("LANG");
+ 
+-      if (env_var == NULL || *env_var == '\0'
+-	  || (__libc_enable_secure && strchr (env_var, '/') != NULL))
++      /* Do not allow accessing files outside the dedicated directories.  */
++      if (!valid_env_var (env_var))
+ 	env_var = "C";
+ 
+       nlspath = getenv ("NLSPATH");
+diff --git a/catgets/tst-catopen-path-traversal.c b/catgets/tst-catopen-path-traversal.c
+new file mode 100644
+index 0000000000..bba631f269
+--- /dev/null
++++ b/catgets/tst-catopen-path-traversal.c
+@@ -0,0 +1,153 @@
++/* Test that catopen rejects locale values with path traversal (bug 35137).
++   Copyright (C) 2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <locale.h>
++#include <nl_types.h>
++#include <stdlib.h>
++#include <support/check.h>
++#include <support/support.h>
++#include <support/temp_file.h>
++#include <support/xunistd.h>
++
++static void
++check_rejected (const char *nlspath, const char *lang, const char *cat_name,
++		int flag)
++{
++  TEST_COMPARE (setenv ("NLSPATH", nlspath, 1), 0);
++  if (lang != NULL)
++    TEST_COMPARE (setenv ("LANG", lang, 1), 0);
++
++  nl_catd cd = catopen (cat_name, flag);
++  TEST_VERIFY (cd == (nl_catd) -1);
++  if (cd != (nl_catd) -1)
++    TEST_COMPARE (catclose (cd), 0);
++}
++
++static int
++do_test (void)
++{
++  char *objpfx = xasprintf ("%s/catgets", support_objdir_root);
++  char *nlspath_L = xasprintf ("%s/%%L/%%N.cat", objpfx);
++  char *nlspath_l = xasprintf ("%s/%%l/%%N.cat", objpfx);
++  char *nlspath_de_L = xasprintf ("%s/de/%%L/%%N.cat", objpfx);
++  char *nlspath_de_c = xasprintf ("%s/de/%%c/%%N.cat", objpfx);
++  char *abs_de = xasprintf ("%s/de", objpfx);
++  char *test2_cat = xasprintf ("%s/test2.cat", objpfx);
++
++  /* Verify that a legitimate LANG value loads the expected catalog.  */
++  TEST_COMPARE (setenv ("NLSPATH", nlspath_L, 1), 0);
++  TEST_COMPARE (setenv ("LANG", "de", 1), 0);
++  nl_catd cd = catopen ("libc", 0);
++  TEST_VERIFY_EXIT (cd != (nl_catd) -1);
++  TEST_COMPARE (catclose (cd), 0);
++
++  /* A bare ".." in LANG must be rejected.  Without the fix this resolves
++     to <objpfx>/de/../test2.cat, which is an existing catalog.  */
++  check_rejected (nlspath_de_L, "..", "test2", 0);
++
++  /* A relative path leaving and re-entering the catalog directory must
++     be rejected.  Without the fix this resolves to
++     <objpfx>/de/../de/libc.cat.  */
++  check_rejected (nlspath_de_L, "../de", "libc", 0);
++
++  /* Multiple levels of directory traversal must be rejected.  Without
++     the fix this resolves to <objpfx>/de/../../catgets/de/libc.cat.  */
++  check_rejected (nlspath_de_L, "../../catgets/de", "libc", 0);
++
++  /* A path containing "/.." must be rejected.  Without the fix this
++     resolves to <objpfx>/de/../test2.cat.  */
++  check_rejected (nlspath_L, "de/..", "test2", 0);
++
++  /* Any path separator in LANG must be rejected even without "..".
++     Without the fix this resolves to <objpfx>/./de/libc.cat.  */
++  check_rejected (nlspath_L, "./de", "libc", 0);
++
++  /* An absolute path in LANG must be rejected when NLSPATH starts with %L.
++     Without the fix this resolves to <objpfx>/de/libc.cat.  */
++  check_rejected ("%L/%N.cat", abs_de, "libc", 0);
++
++  /* A codeset equal to ".." must also be rejected so %c cannot traverse
++     into the parent directory.  Without the fix this resolves to
++     <objpfx>/de/../test2.cat.  */
++  check_rejected (nlspath_de_c, "de...", "test2", 0);
++  check_rejected (nlspath_de_c, "....", "test2", 0);
++
++  /* Verify that rejected LANG values fall back to the "C" locale rather
++     than using the untrusted value.  */
++  char *tmpdir = support_create_temp_directory ("tst-catopen-path-traversal-");
++  char *cdir = xasprintf ("%s/C", tmpdir);
++  xmkdir (cdir, 0777);
++  add_temp_file (cdir);
++  char *ccat = xasprintf ("%s/test2.cat", cdir);
++  xsymlink (test2_cat, ccat);
++  add_temp_file (ccat);
++  char *nlspath_tmp = xasprintf ("%s/%%L/%%N.cat", tmpdir);
++
++  static const char *const bad_langs[] = { "..", "../de", "de..." };
++  for (size_t i = 0; i < sizeof (bad_langs) / sizeof (bad_langs[0]); ++i)
++    {
++      TEST_COMPARE (setenv ("NLSPATH", nlspath_tmp, 1), 0);
++      TEST_COMPARE (setenv ("LANG", bad_langs[i], 1), 0);
++      cd = catopen ("test2", 0);
++      TEST_VERIFY (cd != (nl_catd) -1);
++      if (cd != (nl_catd) -1)
++	{
++	  TEST_COMPARE_STRING (catgets (cd, 42, 1, "fallback"),
++			       "Explicitly assigned #2");
++	  TEST_COMPARE (catclose (cd), 0);
++	}
++    }
++
++  free (nlspath_tmp);
++  free (ccat);
++  free (cdir);
++  free (tmpdir);
++
++  /* Verify NL_CAT_LOCALE continues to work with a valid locale, and
++     rejects a slash-prefixed locale name returned by setlocale.  */
++  xsetlocale (LC_MESSAGES, "de_DE.ISO-8859-1");
++  TEST_COMPARE (setenv ("NLSPATH", nlspath_l, 1), 0);
++  cd = catopen ("libc", NL_CAT_LOCALE);
++  TEST_VERIFY_EXIT (cd != (nl_catd) -1);
++  TEST_COMPARE (catclose (cd), 0);
++
++  /* With LOCPATH set (as under "make check"), directory-based locale
++     lookup must accept a leading '/'; without LOCPATH it may fail if
++     only locale-archive is installed.  */
++  if (getenv ("LOCPATH") != NULL)
++    {
++      xsetlocale (LC_MESSAGES, "/de_DE.ISO-8859-1");
++      check_rejected (nlspath_l, NULL, "libc", NL_CAT_LOCALE);
++    }
++  else if (setlocale (LC_MESSAGES, "/de_DE.ISO-8859-1") != NULL)
++    check_rejected (nlspath_l, NULL, "libc", NL_CAT_LOCALE);
++
++  xsetlocale (LC_MESSAGES, "C");
++
++  free (test2_cat);
++  free (abs_de);
++  free (nlspath_de_c);
++  free (nlspath_de_L);
++  free (nlspath_l);
++  free (nlspath_L);
++  free (objpfx);
++
++  return 0;
++}
++
++#include <support/test-driver.c>
 diff --git a/config.make.in b/config.make.in
 index 36096881b7..59897eaec2 100644
 --- a/config.make.in
@@ -7085,7 +7319,7 @@ index 82621c7954..05b03e88ac 100644
  tst-stackguard1-ARGS = --command "$(host-test-program-cmd) --child"
  tst-stackguard1-static-ARGS = --command "$(objpfx)tst-stackguard1-static --child"
 diff --git a/nptl/cancellation.c b/nptl/cancellation.c
-index 156e63dcf0..bed0383a23 100644
+index 156e63dcf0..cd7aeee71c 100644
 --- a/nptl/cancellation.c
 +++ b/nptl/cancellation.c
 @@ -72,8 +72,8 @@ __syscall_cancel (__syscall_arg_t a1, __syscall_arg_t a2,
@@ -7095,7 +7329,7 @@ index 156e63dcf0..bed0383a23 100644
 -  int r = __internal_syscall_cancel (a1, a2, a3, a4, a5, a6,
 -				     __SYSCALL_CANCEL7_ARG nr);
 +  long int r = __internal_syscall_cancel (a1, a2, a3, a4, a5, a6,
-+					  __SYSCALL_CANCEL7_ARG nr);
++					  __SYSCALL_CANCEL7_ARG7 nr);
    return __glibc_unlikely (INTERNAL_SYSCALL_ERROR_P (r))
  	 ? SYSCALL_ERROR_LABEL (INTERNAL_SYSCALL_ERRNO (r))
  	 : r;
@@ -22655,6 +22889,43 @@ index 40913c7082..78a2772b2f 100644
  #include <sys/mount.h>
  
  _Static_assert (sizeof (struct mount_attr) == MOUNT_ATTR_SIZE_VER0,
+diff --git a/sysdeps/unix/sysv/linux/tst-pidfd.c b/sysdeps/unix/sysv/linux/tst-pidfd.c
+index f7e0c5d9fa..2e0a7916b9 100644
+--- a/sysdeps/unix/sysv/linux/tst-pidfd.c
++++ b/sysdeps/unix/sysv/linux/tst-pidfd.c
+@@ -29,6 +29,7 @@
+ #include <sys/pidfd.h>
+ #include <sys/wait.h>
+ #include <stdlib.h>
++#include <string.h>
+ #include <unistd.h>
+ 
+ #define REMOTE_PATH "/dev/null"
+@@ -172,14 +173,16 @@ do_test (void)
+   /* Wait for second sigtimedwait.  */
+   support_process_state_wait (pid, support_process_state_sleeping);
+   {
+-    siginfo_t info =
+-      {
+-	.si_signo = SIGUSR2,
+-	.si_errno = EAGAIN,
+-	.si_code = -10,
+-	.si_pid = ppid,
+-	.si_uid = puid
+-      };
++    siginfo_t info;
++    /* For an unknown si_code the kernel requires the siginfo_t bytes past its
++       internal kernel_siginfo_t to be 0, and an initializer that only sets
++       some union members might not clear them.  */
++    memset (&info, 0, sizeof (info));
++    info.si_signo = SIGUSR2;
++    info.si_errno = EAGAIN;
++    info.si_code = -10;
++    info.si_pid = ppid;
++    info.si_uid = puid;
+     TEST_COMPARE (pidfd_send_signal (pidfd, SIGUSR2, &info, 0), 0);
+   }
+ 
 diff --git a/sysdeps/unix/sysv/linux/tst-rseq.c b/sysdeps/unix/sysv/linux/tst-rseq.c
 index 00181cfefb..e83ea2b939 100644
 --- a/sysdeps/unix/sysv/linux/tst-rseq.c
