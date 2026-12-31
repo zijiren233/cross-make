@@ -32,6 +32,12 @@ else
 EXE_EXT =
 endif
 
+# The executable suffix of the toolchain's host: the drivers of a
+# mingw-host toolchain are Windows executables even when the build itself
+# runs somewhere else. EXE_EXT stays the suffix of where the build runs.
+# HOST arrives with config.mak, so this expands where it is used.
+HOST_EXE_EXT = $(if $(findstring mingw,$(HOST)),.exe,$(EXE_EXT))
+
 CC = gcc$(EXE_EXT)
 CXX = g++$(EXE_EXT)
 STRIP = strip$(EXE_EXT)
@@ -1343,8 +1349,8 @@ install-gcc: | obj_gcc/.lc_built
 	# The name of the C compiler that configure scripts and Makefiles look
 	# up as well, as the toolchains of upstream have it. A link that leads
 	# nowhere stops the install.
-	ln -sf $(TARGET)-gcc$(EXE_EXT) $(DESTDIR)$(OUTPUT)/bin/$(TARGET)-cc$(EXE_EXT) && \
-		test -e $(DESTDIR)$(OUTPUT)/bin/$(TARGET)-cc$(EXE_EXT)
+	ln -sf $(TARGET)-gcc$(HOST_EXE_EXT) $(DESTDIR)$(OUTPUT)/bin/$(TARGET)-cc$(HOST_EXE_EXT) && \
+		test -e $(DESTDIR)$(OUTPUT)/bin/$(TARGET)-cc$(HOST_EXE_EXT)
 
 ifneq ($(MINGW_SRCDIR),)
 obj_mingw_headers/.lc_configured: | obj_mingw_headers src_mingw
