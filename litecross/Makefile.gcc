@@ -35,11 +35,8 @@ endif
 # The executable suffix of the toolchain's host: the drivers of a
 # mingw-host toolchain are Windows executables even when the build itself
 # runs somewhere else. EXE_EXT stays the suffix of where the build runs.
-ifneq ($(findstring mingw,$(HOST)),)
-HOST_EXE_EXT = .exe
-else
-HOST_EXE_EXT = $(EXE_EXT)
-endif
+# HOST arrives with config.mak, so this expands where it is used.
+HOST_EXE_EXT = $(if $(findstring mingw,$(HOST)),.exe,$(EXE_EXT))
 
 CC = gcc$(EXE_EXT)
 CXX = g++$(EXE_EXT)
