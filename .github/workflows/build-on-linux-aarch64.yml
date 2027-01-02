@@ -42,7 +42,7 @@ permissions:
   actions: write
 
 env:
-  DEFAULT_HOSTS: "x86_64-w64-mingw32 x86_64-linux-musl loongarch64-linux-musl s390x-linux-musl powerpc64-linux-musl powerpc64le-linux-musl mips64-linux-musl mips64el-linux-musl riscv64-linux-musl"
+  DEFAULT_HOSTS: "x86_64-w64-mingw32 aarch64-w64-mingw32 x86_64-linux-musl loongarch64-linux-musl s390x-linux-musl powerpc64le-linux-musl mips64-linux-musl riscv64-linux-musl"
 
 jobs:
   # The first batch starts the second when it has ended, and so on
