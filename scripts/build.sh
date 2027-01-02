@@ -1538,12 +1538,35 @@ function BuildAll() {
   done
 }
 
+# The gcc mode builds GCC with the build compiler: that must be a real GCC.
+# On macOS the default gcc is Apple's clang, which is not one, and neither
+# is a plain clang. clang mode builds clang and is exempt.
+# Usage: CheckBuildCompiler
+function CheckBuildCompiler() {
+  local name out
+  for name in "${CC:-gcc}" "${CXX:-g++}"; do
+    if ! out=$("$name" --version 2>/dev/null | head -n 1); then
+      echo "error: the build compiler $name is not runnable" >&2
+      exit 1
+    fi
+    case "$out" in
+      *clang*)
+        echo "error: the build compiler $name reports: $out" >&2
+        echo "       the GCC toolchains build with a real GCC; on macOS install one" >&2
+        echo "       (brew install gcc) and pass it, for example: -c gcc-16 -x g++-16" >&2
+        exit 1
+        ;;
+    esac
+  done
+}
+
 ChToScriptFileDir
 Init
 ParseArgs "$@"
 FixArgs
 case "${COMPILER_MODE:-gcc}" in
 gcc)
+  CheckBuildCompiler
   BuildAll
   ;;
 clang)
