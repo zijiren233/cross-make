@@ -401,23 +401,44 @@ freebsd-%: COWPATCH_EXTRACT = -l
 netbsd-%: COWPATCH_EXTRACT = -l
 
 .SECONDEXPANSION:
+# The patches of a source directory are chosen by the system of the target:
+# a patch named *-musl.diff is for a musl target and so on, and the other
+# systems' patches are left out. That selection is patch_target below and
+# matches the five shell branches it replaces, with one addition. The five
+# filters keep *-mingwhost.diff for a mingw target, where it sits in the
+# order of the directory as it always did; for every other target they leave
+# it out, and patch_host puts it back at the end when the host is a mingw one.
+#
+# A Canadian cross build compiles the sources a second time for its host,
+# and a few patches are about the host rather than the target. A mingw host
+# is the case the tree has: 0033-aarch64-w64-mingw32-host-mingwhost.diff moves
+# the mingw hosts of gcc/config.host and of the fixincludes configure from an
+# x86-only list to a pattern every mingw host matches, and without it
+# fixincl.c of an aarch64-w64-mingw32 host includes sys/wait.h, which
+# mingw-w64 does not have.
+#
+#   patch_files_for <dir> <target> <host>
+#
+# Every build the old rules covered gets the list it always got, in the same
+# order; only a Canadian build with a mingw host and another target gains
+# the host patches, after those of the target.
+target_system = $(firstword $(foreach s,mingw freebsd netbsd musl,$(findstring $(s),$(1))) gnu)
+patch_filter_mingw = $(filter-out %-musl.diff %-gnu.diff %-freebsd.diff %-netbsd.diff %-nonmingw.diff,$(1))
+patch_filter_freebsd = $(filter-out %-mingwhost.diff %-mingw.diff %-gnu.diff %-musl.diff %-netbsd.diff %-nofreebsd.diff,$(1))
+patch_filter_netbsd = $(filter-out %-mingwhost.diff %-mingw.diff %-gnu.diff %-musl.diff %-freebsd.diff %-nonetbsd.diff,$(1))
+patch_filter_musl = $(filter-out %-mingwhost.diff %-mingw.diff %-gnu.diff %-freebsd.diff %-netbsd.diff %-nonmusl.diff,$(1))
+patch_filter_gnu = $(filter-out %-mingwhost.diff %-mingw.diff %-musl.diff %-freebsd.diff %-netbsd.diff %-nongnu.diff,$(1))
+patch_target = $(call patch_filter_$(call target_system,$(2)),$(call patch_files,$(1)))
+patch_host = $(if $(and $(findstring mingw,$(3)),$(if $(findstring mingw,$(2)),,1)),$(filter %-mingwhost.diff,$(call patch_files,$(1))))
+patch_files_for = $(call patch_target,$(1),$(2)) $(call patch_host,$(1),$(2),$(3))
+
 %: $$(ORIG_DIR)/$$@.orig | $(SOURCES)/config.sub $(SOURCES)/config.guess
 	case "$@" in */*) exit 1 ;; esac
 	rm -rf $@.tmp
 	mkdir $@.tmp
 	( cd $@.tmp && $(COWPATCH) $(COWPATCH_EXTRACT) $< )
 	if [ -d patches/$@ ] && [ -n "$(shell find patches/$@ -type f)" ]; then \
-		if [ -n "$(findstring mingw,$(TARGET))" ]; then \
-			cat $(filter-out %-musl.diff %-gnu.diff %-freebsd.diff %-netbsd.diff %-nonmingw.diff,$(call patch_files,$@)) | ( cd $@.tmp && $(COWPATCH) -p1 ); \
-		elif [ -n "$(findstring freebsd,$(TARGET))" ]; then \
-			cat $(filter-out %-mingw.diff %-gnu.diff %-musl.diff %-netbsd.diff %-nofreebsd.diff,$(call patch_files,$@)) | ( cd $@.tmp && $(COWPATCH) -p1 ); \
-		elif [ -n "$(findstring netbsd,$(TARGET))" ]; then \
-			cat $(filter-out %-mingw.diff %-gnu.diff %-musl.diff %-freebsd.diff %-nonetbsd.diff,$(call patch_files,$@)) | ( cd $@.tmp && $(COWPATCH) -p1 ); \
-		elif [ -n "$(findstring musl,$(TARGET))" ]; then \
-			cat $(filter-out %-mingw.diff %-gnu.diff %-freebsd.diff %-netbsd.diff %-nonmusl.diff,$(call patch_files,$@)) | ( cd $@.tmp && $(COWPATCH) -p1 ); \
-		else \
-			cat $(filter-out %-mingw.diff %-musl.diff %-freebsd.diff %-netbsd.diff %-nongnu.diff,$(call patch_files,$@)) | ( cd $@.tmp && $(COWPATCH) -p1 ); \
-		fi \
+		cat $(call patch_files_for,$@,$(TARGET),$(HOST)) | ( cd $@.tmp && $(COWPATCH) -p1 ); \
 	fi
 	( cd $@.tmp && find -L . -name config.sub -type f -exec cp -f $(SOURCES)/config.sub {} \; -exec chmod +x {} \; )
 	( cd $@.tmp && find -L . -name configfsf.sub -type f -exec cp -f $(SOURCES)/config.sub {} \; -exec chmod +x {} \; )
