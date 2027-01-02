@@ -519,11 +519,11 @@ Build a tree that carries our patches, the way the Makefile does, then apply-tes
 flow() { # flow <component-version> <sources-dir> [musl|gnu|mingw|freebsd|netbsd]
   local set=$1 src=$2 flavour=${3:-gnu} skip archive rc
   case $flavour in
-    musl)    skip='-mingw\.diff$|-gnu\.diff$|-freebsd\.diff$|-netbsd\.diff$|-nonmusl\.diff$' ;;
+    musl)    skip='-mingwhost\.diff$|-mingw\.diff$|-gnu\.diff$|-freebsd\.diff$|-netbsd\.diff$|-nonmusl\.diff$' ;;
     mingw)   skip='-musl\.diff$|-gnu\.diff$|-freebsd\.diff$|-netbsd\.diff$|-nonmingw\.diff$' ;;
-    freebsd) skip='-mingw\.diff$|-gnu\.diff$|-musl\.diff$|-netbsd\.diff$|-nofreebsd\.diff$' ;;
-    netbsd)  skip='-mingw\.diff$|-gnu\.diff$|-musl\.diff$|-freebsd\.diff$|-nonetbsd\.diff$' ;;
-    *)       skip='-mingw\.diff$|-musl\.diff$|-freebsd\.diff$|-netbsd\.diff$|-nongnu\.diff$' ;;
+    freebsd) skip='-mingwhost\.diff$|-mingw\.diff$|-gnu\.diff$|-musl\.diff$|-netbsd\.diff$|-nofreebsd\.diff$' ;;
+    netbsd)  skip='-mingwhost\.diff$|-mingw\.diff$|-gnu\.diff$|-musl\.diff$|-freebsd\.diff$|-nonetbsd\.diff$' ;;
+    *)       skip='-mingwhost\.diff$|-mingw\.diff$|-musl\.diff$|-freebsd\.diff$|-netbsd\.diff$|-nongnu\.diff$' ;;
   esac
   [ -d "patches/$set" ] || { echo "$set: no such patch directory"; return 2; }
   archive=$(ls "$src/$set".tar.xz "$src/$set".tar.gz "$src/$set".tar.bz2 2>/dev/null | head -1)
@@ -662,7 +662,7 @@ Copy the directory of the nearest version and sort the files with `try` on a tre
 
 When a distribution has already moved to the same version, read its patch list first: the files it dropped are the ones the release contains, and the ones it regenerated are the ones whose context moved.
 
-Keep the flavour suffixes: `-musl.diff` for musl-only changes, `-mingw.diff` for mingw-only changes.
+Keep the flavour suffixes: `-musl.diff` for musl-only changes, `-mingw.diff` for mingw-only changes, `-mingwhost.diff` for a change about a mingw host of a Canadian cross build.
 
 ### 6.3 GCC
 
@@ -674,7 +674,7 @@ A new GCC version gets the patch directory of the nearest version. What differs 
 - GCC 11.2 to 13.2 and 14.2 to 14.3 need the fixes of the include order in `gcc/system.h` with a current libstdc++ on the host, as GCC 16: `build-Include-safe-ctype.h-after-C++-standard-headers.diff` for 11.2 to 13.2, `build-Move-sstream-and-memory-include-above-safe-ctype.h.diff` for 12.2 to 14.3, and `build-Move-memory-include-above-safe-ctype.h.diff` for 11.2 to 11.5. `safe-ctype.h` defines `toupper` and `tolower` as macros, which breaks the declarations that `<memory>` pulls in from `<locale_facets.h>`, so the C++ headers have to come first. Both changes are upstream's and in GCC 15, and 11.5.0, 12.5.0 and 13.5.0 have the first; the other files are ports. The one for 12.2.0 leaves out the `<sstream>` part, which GCC 12 has not. GCC 11 has no `INCLUDE_MEMORY`: `<memory>` comes through `unique-ptr.h` and through `libcody/cody.hh`, so the port includes it under `INCLUDE_MEMORY` and adds that define to the three files of the C++ front end that reach `cody.hh`, as GCC 12 does. The files of 11.4.0 and 11.5.0 expect the `#include <pthread.h>` that the mapper calloc patch puts there, which 11.2.0 and 11.3.0 have not. GCC 10 and older include no `<memory>` there.
 - mingw targets: `--enable-tls` only for x86 with GCC 14.3 and later (`TLS_CONFIG`); the other mingw targets use the emulated TLS of libgcc.
 - aarch64-w64-mingw32: GCC 16.2.0 is the first version with a 64-bit `long double`. No released GCC has SEH for that target, so C++ exceptions and `std::thread` do not work there; the clang toolchain is the answer for C++ on Windows on ARM.
-- GCC 16.2.0 carries `0033-aarch64-w64-mingw32-host-mingw.diff`, upstream commit 36fabc14e4a1 of the trunk (2026-11-26), which adds the host and build configuration for `aarch64-w64-mingw32`. `fixincludes/configure` lists only the i?86 and x86_64 mingw hosts among the hosts that fix with two processes, so the native build of `aarch64-w64-mingw32` stopped in `fixincl.c` at `sys/wait.h`, and `gcc/config.host` had no case for the host. The commit moves `x-mingw32` and `xm-mingw32.h` from `gcc/config/i386` to `gcc/config/mingw`; the file writes the two renames as a deletion and an addition, because the tree applies its patches with `patch(1)` (section 7.3). It has the suffix of the mingw targets, as every change is for a mingw host or for the i386 and x86_64 mingw targets. The hunks are made for the tree of 16.2.0, which differs from the trunk in the lines around them. Drop the file when the tracker of the release branch carries the commit. The native build of the target needs a second change in `litecross/Makefile.gcc` (section 6.11).
+- GCC 16.2.0 carries `0033-aarch64-w64-mingw32-host-mingwhost.diff`, upstream commit 36fabc14e4a1 of the trunk (2026-11-26), which adds the host and build configuration for `aarch64-w64-mingw32`. `fixincludes/configure` lists only the i?86 and x86_64 mingw hosts among the hosts that fix with two processes, so the native build of `aarch64-w64-mingw32` stopped in `fixincl.c` at `sys/wait.h`, and `gcc/config.host` had no case for the host. The commit moves `x-mingw32` and `xm-mingw32.h` from `gcc/config/i386` to `gcc/config/mingw`; the file writes the two renames as a deletion and an addition, because the tree applies its patches with `patch(1)` (section 7.3). It has the suffix `-mingwhost.diff`: every change is for a mingw host or for the i386 and x86_64 mingw targets, and a Canadian cross build with an `aarch64-w64-mingw32` host needs it whatever the target is. The `Makefile` applies the patches with that suffix to a mingw target and to a build with a mingw host (section 6.11). The hunks are made for the tree of 16.2.0, which differs from the trunk in the lines around them. Drop the file when the tracker of the release branch carries the commit. The native build of the target needs a second change in `litecross/Makefile.gcc` (section 6.11).
 - GCC 14.3, 14.4, 15.2 and 15.3 carry `0013-native-tls-mingw.diff`; 15.2 and 15.3 also `0017-mingw-fix-tls-fdata-sections-mingw.diff`.
 - The SEH and CodeView fixes of MSYS2 are mingw-only: `0030-i386-keep-seh-for-sysv-abi-functions-mingw.diff` and `0032-fix-codeview-crashes-mingw.diff`.
 - GCC 11.3 and 11.4 need a cast in libiberty for a current host compiler (`0008-libiberty-mach-o-set-32-cast.diff`).
